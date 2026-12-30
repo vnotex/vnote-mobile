@@ -1934,6 +1934,194 @@ struct VxmHost {
     require(size <= kSource, VXCORE_ERR_UNSUPPORTED);
     confined(fs::u8path(notebook_path), note_path);
   }
+  bool recovery_pending() const {
+    const auto metadata = fs::u8path(notebook_path) / "vx_notebook";
+    std::error_code ec;
+    const auto imports = metadata / "vx_import";
+    const auto import_status = fs::symlink_status(imports, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) return true;
+    if (!ec && import_status.type() != fs::file_type::not_found) {
+      if (!fs::is_directory(import_status) || !fs::is_empty(imports, ec) || ec) return true;
+    }
+    ec.clear();
+    const auto transfers = metadata / "vx_transfer";
+    const auto transfer_status = fs::symlink_status(transfers, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) return true;
+    if (!ec && transfer_status.type() != fs::file_type::not_found) {
+      if (!fs::is_directory(transfer_status)) return true;
+      for (const auto &entry : fs::directory_iterator(transfers, ec)) {
+        if (ec) return true;
+        if (entry.path().filename() != "encryption") return true;
+        const auto enc_status = entry.symlink_status(ec);
+        if (ec || !fs::is_directory(enc_status) || !fs::is_empty(entry.path(), ec) || ec) return true;
+      }
+      if (ec) return true;
+    }
+    return false;
+  }
+  std::string verify_unique_note_path(const std::string &id) {
+    // Exhaustive authoritative metadata scan used only when
+    // vxcore_buffer_open_by_node_id rejects a harmless legacy sibling filename
+    // (trailing dot or space). Reads vx_notebook/contents/**/vx.json via
+    // export_identity/export_json (no-follow, single-link, bounded, EOF-checked),
+    // enforces notebook-wide ID uniqueness, per-folder sibling-name uniqueness,
+    // valid folder/file structure, and requires evidence of a legacy sibling.
+    require(!recovery_pending(), VXCORE_ERR_INVALID_STATE);
+    const auto root = fs::u8path(notebook_path);
+    const auto contents_root = root / "vx_notebook" / "contents";
+    confined(root, "vx_notebook/contents");
+    struct PendingFolder { std::string path; unsigned depth; };
+    std::vector<PendingFolder> folders{{".", 0}};
+    size_t queued_bytes = 1;
+    size_t inspected = 0;
+    std::set<std::string> seen_ids;
+    std::string matched_path;
+    bool saw_legacy_sibling = false;
+    auto read_json = [&](const fs::path &config_path) -> Json {
+      try {
+        const auto identity = export_identity(config_path);
+        return export_json(config_path, identity);
+      } catch (const Failure &) {
+        throw Failure{VXCORE_ERR_INVALID_STATE};
+      } catch (const fs::filesystem_error &) {
+        throw Failure{VXCORE_ERR_INVALID_STATE};
+      }
+    };
+    auto is_single_safe_component = [&](const std::string &name, bool allow_legacy_trailing) {
+      if (name.empty() || name == "." || name == ".." || name.size() > kString) return false;
+      if (name.find_first_of("/\\:") != std::string::npos || name.find('\0') != std::string::npos) return false;
+      if (!utf8(reinterpret_cast<const uint8_t *>(name.data()), name.size())) return false;
+      const auto parsed = fs::u8path(name);
+      if (parsed.is_absolute() || parsed.has_root_path() || parsed.filename() != parsed) return false;
+      if (!allow_legacy_trailing && (name.back() == '.' || name.back() == ' ')) return false;
+      return true;
+    };
+    auto validate_string_array_if_present = [&](const Json &obj, const char *key) {
+      const auto it = obj.find(key);
+      if (it == obj.end() || !it->is_array()) return;
+      for (const auto &item : *it) {
+        require(item.is_string(), VXCORE_ERR_INVALID_STATE);
+      }
+    };
+    auto normalize_sibling_key = [](const std::string &name) -> std::string {
+#if defined(_WIN32)
+      std::string trimmed = name;
+      while (!trimmed.empty() && (trimmed.back() == '.' || trimmed.back() == ' ')) {
+        trimmed.pop_back();
+      }
+      if (trimmed.empty()) return trimmed;
+      const int wlen = MultiByteToWideChar(CP_UTF8, 0, trimmed.data(),
+                                           static_cast<int>(trimmed.size()), nullptr, 0);
+      require(wlen > 0, VXCORE_ERR_INVALID_STATE);
+      std::wstring wide(static_cast<size_t>(wlen), L'\0');
+      require(MultiByteToWideChar(CP_UTF8, 0, trimmed.data(),
+                                  static_cast<int>(trimmed.size()), wide.data(), wlen) == wlen,
+              VXCORE_ERR_INVALID_STATE);
+      const int folded_len = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, wide.data(),
+                                           wlen, nullptr, 0, nullptr, nullptr, 0);
+      require(folded_len > 0, VXCORE_ERR_INVALID_STATE);
+      std::wstring folded(static_cast<size_t>(folded_len), L'\0');
+      require(LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, wide.data(), wlen,
+                            folded.data(), folded_len, nullptr, nullptr, 0) == folded_len,
+              VXCORE_ERR_INVALID_STATE);
+      const int utf8_len = WideCharToMultiByte(CP_UTF8, 0, folded.data(), folded_len,
+                                               nullptr, 0, nullptr, nullptr);
+      require(utf8_len > 0, VXCORE_ERR_INVALID_STATE);
+      std::string out(static_cast<size_t>(utf8_len), '\0');
+      require(WideCharToMultiByte(CP_UTF8, 0, folded.data(), folded_len, out.data(), utf8_len,
+                                  nullptr, nullptr) == utf8_len,
+              VXCORE_ERR_INVALID_STATE);
+      return out;
+#else
+      return name;
+#endif
+    };
+    while (!folders.empty()) {
+      auto current = std::move(folders.back());
+      folders.pop_back();
+      queued_bytes -= current.path.size();
+      require(current.depth <= 64, VXCORE_ERR_INVALID_STATE);
+      ordinary(current.path);
+      const auto meta_rel = current.path == "." ? std::string("vx_notebook/contents/vx.json")
+                                                : "vx_notebook/contents/" + current.path + "/vx.json";
+      confined(root, meta_rel);
+      const auto config_path = current.path == "."
+          ? (contents_root / "vx.json")
+          : (contents_root / fs::u8path(current.path) / "vx.json");
+      const auto json = read_json(config_path);
+      const auto folder_id_it = json.find(vxcore::kJsonKeyId);
+      const auto folder_name_it = json.find(vxcore::kJsonKeyName);
+      require(folder_id_it != json.end() && folder_id_it->is_string() &&
+              folder_name_it != json.end() && folder_name_it->is_string(),
+              VXCORE_ERR_INVALID_STATE);
+      const auto &folder_id = folder_id_it->get_ref<const std::string &>();
+      require(!folder_id.empty() && folder_id.size() < 128 && folder_id.find('\0') == std::string::npos,
+              VXCORE_ERR_INVALID_STATE);
+      if (current.path == ".") require(folder_id == root_id, VXCORE_ERR_INVALID_STATE);
+      require(seen_ids.insert(folder_id).second, VXCORE_ERR_INVALID_STATE);
+      require(folder_id != id, VXCORE_ERR_INVALID_STATE);
+      const auto folders_it = json.find(vxcore::kJsonKeyFolders);
+      const auto files_it = json.find(vxcore::kJsonKeyFiles);
+      require(folders_it != json.end() && folders_it->is_array() &&
+              files_it != json.end() && files_it->is_array(), VXCORE_ERR_INVALID_STATE);
+      const size_t count = folders_it->size() + files_it->size();
+      require(count <= 100000 - inspected, VXCORE_ERR_UNSUPPORTED);
+      inspected += count;
+      std::set<std::string> normalized_siblings;
+      for (const auto &entry : *folders_it) {
+        require(entry.is_string(), VXCORE_ERR_INVALID_STATE);
+        const auto &name = entry.get_ref<const std::string &>();
+        require(is_single_safe_component(name, false), VXCORE_ERR_INVALID_STATE);
+        require(normalized_siblings.insert(normalize_sibling_key(name)).second, VXCORE_ERR_INVALID_STATE);
+        try {
+          relative_path(name);
+        } catch (const Failure &) {
+          throw Failure{VXCORE_ERR_INVALID_STATE};
+        }
+        auto next = joined(current.path, name);
+        require(next.size() <= kCatalog - queued_bytes, VXCORE_ERR_UNSUPPORTED);
+        queued_bytes += next.size();
+        folders.push_back({std::move(next), current.depth + 1});
+      }
+      for (const auto &entry : *files_it) {
+        require(entry.is_object(), VXCORE_ERR_INVALID_STATE);
+        validate_string_array_if_present(entry, vxcore::kJsonKeyTags);
+        validate_string_array_if_present(entry, vxcore::kJsonKeyAttachments);
+        const auto id_it = entry.find(vxcore::kJsonKeyId);
+        const auto name_it = entry.find(vxcore::kJsonKeyName);
+        require(id_it != entry.end() && id_it->is_string() &&
+                name_it != entry.end() && name_it->is_string(), VXCORE_ERR_INVALID_STATE);
+        const auto &candidate = id_it->get_ref<const std::string &>();
+        const auto &name = name_it->get_ref<const std::string &>();
+        require(!candidate.empty() && candidate.size() < 128 && candidate.find('\0') == std::string::npos,
+                VXCORE_ERR_INVALID_STATE);
+        require(is_single_safe_component(name, candidate != id), VXCORE_ERR_INVALID_STATE);
+        if (candidate != id && (name.back() == '.' || name.back() == ' ')) saw_legacy_sibling = true;
+        require(seen_ids.insert(candidate).second, VXCORE_ERR_INVALID_STATE);
+        require(normalized_siblings.insert(normalize_sibling_key(name)).second, VXCORE_ERR_INVALID_STATE);
+        if (candidate == id) {
+          require(matched_path.empty(), VXCORE_ERR_INVALID_STATE);
+          relative_path(name);
+          auto next = joined(current.path, name);
+          ordinary(next);
+          confined(root, next);
+          matched_path = std::move(next);
+        }
+      }
+    }
+    require(saw_legacy_sibling && !matched_path.empty() && matched_path == note_path,
+            VXCORE_ERR_INVALID_STATE);
+    return matched_path;
+  }
+  std::string open_note_buffer() {
+    CoreString buffer;
+    const auto err = vxcore_buffer_open_by_node_id(context, node_id.c_str(), &buffer.value);
+    if (err == VXCORE_OK) return buffer.take();
+    if (err != VXCORE_ERR_INVALID_STATE) check(err);
+    const auto verified_path = verify_unique_note_path(node_id);
+    check(vxcore_buffer_open(context, notebook_id.c_str(), verified_path.c_str(), &buffer.value));
+    return buffer.take();
+  }
   void buffer_metadata() {
     CoreString config;
     check(vxcore_buffer_get(context, buffer_id.c_str(), &config.value));
@@ -2152,9 +2340,7 @@ struct VxmHost {
     }
     note_metadata();
     if (mode == VXM_MODE_NOTE) check_disk_size();
-    CoreString buffer;
-    check(vxcore_buffer_open_by_node_id(context, node_id.c_str(), &buffer.value));
-    buffer_id = buffer.take();
+    buffer_id = open_note_buffer();
     buffer_metadata();
     if (mode == VXM_MODE_RESOURCES) {
       fill_metadata(*request.result, resolve(node_id));
@@ -2177,9 +2363,7 @@ struct VxmHost {
         check(vxcore_buffer_close(context, buffer_id.c_str()));
         buffer_id.clear(); note_path.clear();
         note_metadata(); check_disk_size();
-        CoreString buffer;
-        check(vxcore_buffer_open_by_node_id(context, node_id.c_str(), &buffer.value));
-        buffer_id = buffer.take();
+        buffer_id = open_note_buffer();
       }
     }
     const uint8_t *data = nullptr;

@@ -865,6 +865,7 @@ void main() {
       expect(await fixture.json('vx_notebook/config.json'), {
         ...config,
         'name': name,
+        'syncIgnoreTlsErrors': false,
       });
       final after = await _snapshot(fixture.path('book'));
       const configKey = 'vx_notebook/config.json';
@@ -1262,6 +1263,192 @@ void main() {
     );
   });
 
+  test('duplicate node IDs across folders fail to open even alongside a legacy sibling', () async {
+    final desktop = await fixture.desktop();
+    final root = await fixture.json('vx_notebook/contents/vx.json');
+    final legacy =
+        Map<String, dynamic>.from((root['files'] as List).first as Map)
+          ..['id'] = 'legacy-unportable-sibling'
+          ..['name'] = 'legacy.';
+    final duplicate =
+        Map<String, dynamic>.from((root['files'] as List).first as Map)
+          ..['id'] = desktop['noteId']
+          ..['name'] = 'duplicate.md';
+    (root['files'] as List).addAll([legacy, duplicate]);
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    await fixture.file('duplicate.md').writeAsString('# Duplicate\n');
+    final originalBefore = await fixture
+        .file(desktop['notePath'] as String)
+        .readAsBytes();
+    final duplicateBefore = await fixture.file('duplicate.md').readAsBytes();
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      originalBefore,
+    );
+    expect(
+      await fixture.file('duplicate.md').readAsBytes(),
+      duplicateBefore,
+    );
+  });
+
+  test('duplicate ID in a missing content folder with retained metadata fails to open alongside a legacy sibling', () async {
+    final desktop = await fixture.desktop();
+    final root = await fixture.json('vx_notebook/contents/vx.json');
+    final legacy =
+        Map<String, dynamic>.from((root['files'] as List).first as Map)
+          ..['id'] = 'legacy-unportable-sibling'
+          ..['name'] = 'legacy.';
+    (root['files'] as List).add(legacy);
+    (root['folders'] as List).add('ghost');
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    await Directory(
+      fixture.path('book/vx_notebook/contents/ghost'),
+    ).create(recursive: true);
+    await fixture.putJson('vx_notebook/contents/ghost/vx.json', {
+      'id': 'ghost-folder-id',
+      'name': 'ghost',
+      'folders': <String>[],
+      'files': [
+        {
+          'id': desktop['noteId'],
+          'name': 'shadow.md',
+          'createdUtc': 1,
+          'modifiedUtc': 1,
+          'tags': <String>[],
+          'metadata': <String, dynamic>{},
+        },
+      ],
+    });
+    final before = await fixture
+        .file(desktop['notePath'] as String)
+        .readAsBytes();
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      before,
+    );
+  });
+
+  test('duplicate sibling filenames with distinct IDs fail to open', () async {
+    final desktop = await fixture.desktop();
+    final folderConfig = await fixture.json('vx_notebook/contents/研究/vx.json');
+    final original = Map<String, dynamic>.from(
+      (folderConfig['files'] as List).single as Map,
+    );
+    final duplicateName = Map<String, dynamic>.from(original)
+      ..['id'] = 'distinct-duplicate-name-id';
+    (folderConfig['files'] as List).add(duplicateName);
+    await fixture.putJson('vx_notebook/contents/研究/vx.json', folderConfig);
+    final before = await fixture
+        .file(desktop['notePath'] as String)
+        .readAsBytes();
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      before,
+    );
+  });
+
+  test('malformed sibling path, missing folder name, and bad typed metadata fail to open even alongside a legacy sibling', () async {
+    final desktop = await fixture.desktop();
+    final root = await fixture.json('vx_notebook/contents/vx.json');
+    final legacy =
+        Map<String, dynamic>.from((root['files'] as List).first as Map)
+          ..['id'] = 'legacy-unportable-sibling'
+          ..['name'] = 'legacy.';
+    final malformed =
+        Map<String, dynamic>.from((root['files'] as List).first as Map)
+          ..['id'] = 'malformed-sibling-path'
+          ..['name'] = './Plain.txt';
+    (root['files'] as List).addAll([legacy, malformed]);
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    final before = await fixture
+        .file(desktop['notePath'] as String)
+        .readAsBytes();
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      before,
+    );
+
+    (root['files'] as List).removeLast();
+    final originalName = root.remove('name');
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      before,
+    );
+
+    root['name'] = originalName;
+    (root['folders'] as List).add('unrelated');
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    await Directory(
+      fixture.path('book/vx_notebook/contents/unrelated'),
+    ).create(recursive: true);
+    await fixture.putJson('vx_notebook/contents/unrelated/vx.json', {
+      'id': 'unrelated-folder-id',
+      'name': 'unrelated',
+      'folders': <String>[],
+      'files': [
+        {
+          'id': 'bad-typed-metadata-id',
+          'name': 'bad.md',
+          'createdUtc': 1,
+          'modifiedUtc': 1,
+          'tags': [42],
+          'metadata': <String, dynamic>{},
+        },
+      ],
+    });
+    await expectLater(
+      fixture.note(desktop['noteId'] as String),
+      throwsA(_code(10)),
+    );
+    expect(
+      await fixture.file(desktop['notePath'] as String).readAsBytes(),
+      before,
+    );
+  });
+
+  test('legacy trailing-dot sibling aliasing target filename (ASCII and Unicode case) fails to open on Windows', () async {
+    if (!Platform.isWindows) return;
+    final catalog = await fixture.catalog();
+    final noteId = await catalog.createNote(
+      catalog.initialDirectory.folderId,
+      'É.md',
+    );
+    await catalog.close();
+    final root = await fixture.json('vx_notebook/contents/vx.json');
+    final original = (root['files'] as List)
+        .cast<Map<String, dynamic>>()
+        .singleWhere((entry) => entry['id'] == noteId);
+    final alias = Map<String, dynamic>.from(original)
+      ..['id'] = 'trailing-dot-unicode-alias-id'
+      ..['name'] = 'é.md.';
+    (root['files'] as List).add(alias);
+    await fixture.putJson('vx_notebook/contents/vx.json', root);
+    final before = await fixture.file('É.md').readAsBytes();
+    await expectLater(fixture.note(noteId), throwsA(_code(10)));
+    expect(await fixture.file('É.md').readAsBytes(), before);
+  });
+
   test(
     'desktop plaintext is literal and opaque content never becomes editable',
     () async {
@@ -1391,7 +1578,7 @@ void main() {
     expect((await catalog.list(child)).entries.single.id, peer);
   });
 
-  test('create verifies physical publication and exposes partial metadata on failure', () async {
+  test('create verifies physical publication and leaves no phantom metadata on failure', () async {
     final catalog = await fixture.catalog();
     final folder = await catalog.createFolder(
       catalog.initialDirectory.folderId,
@@ -1421,15 +1608,31 @@ void main() {
     } finally {
       await permission(false);
     }
-    final listing = await catalog.list(folder);
-    expect(listing.entries.single.name, 'partial.md');
-    expect(listing.entries.single.exists, isFalse);
-    final phantom = listing.entries.single.id;
+    expect((await catalog.list(folder)).entries, isEmpty);
     await catalog.close();
+    final reopened = await fixture.catalog();
+    expect((await reopened.list(folder)).entries, isEmpty);
+  });
+
+  test('missing physical note remains visible as phantom metadata and can be deleted', () async {
+    final catalog = await fixture.catalog();
+    final folder = await catalog.createFolder(
+      catalog.initialDirectory.folderId,
+      'phantom_dir',
+    );
+    final phantom = await catalog.createNote(folder, 'phantom.md');
+    await catalog.close();
+    await fixture.file('phantom_dir/phantom.md').delete();
+    final reopened = await fixture.catalog();
+    final listing = await reopened.list(folder);
+    expect(listing.entries.single.id, phantom);
+    expect(listing.entries.single.name, 'phantom.md');
+    expect(listing.entries.single.exists, isFalse);
+    await reopened.close();
     await expectLater(fixture.note(phantom), throwsA(_failure));
-    final restored = await fixture.catalog();
-    await restored.delete(phantom);
-    expect((await restored.list(folder)).entries, isEmpty);
+    final cleanup = await fixture.catalog();
+    await cleanup.delete(phantom);
+    expect((await cleanup.list(folder)).entries, isEmpty);
   });
 
   test(

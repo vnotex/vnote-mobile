@@ -10,7 +10,7 @@
   "ninja": "1.12.0",
   "core": {
     "repository": "https://github.com/vnotex/vxcore.git",
-    "revision": "3828e7a07a51a55dd24e38b3146c61db639bd62d",
+    "revision": "a1ed7cf728081ecc31cd1826a615ed59f58171f7",
     "desktopReference": "f8026adb4c43f78d90251148e24b6e72ca28f3d7"
   },
   "android": {
