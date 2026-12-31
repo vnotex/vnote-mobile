@@ -12,6 +12,7 @@ import 'package:vnote_mobile/features/library/notebook_browser.dart';
 import 'package:vnote_mobile/features/library/notebook_library_screen.dart';
 import 'package:vnote_mobile/l10n/app_strings.dart';
 import 'package:vnote_mobile/l10n/locale_settings.dart';
+import 'package:vnote_mobile/app/vnote_theme.dart';
 import 'package:vnote_mobile/services/editor_drafts.dart';
 import 'package:vnote_mobile/services/managed_notebook_storage.dart';
 import 'package:vnote_mobile/services/notebook_library.dart';
@@ -700,8 +701,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (directory, kind, name) async =>
                 requests.add((directory, kind, name)),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -766,8 +765,6 @@ void main() {
         MaterialApp(
           home: NotebookLibraryScreen(
             library: library,
-            dark: false,
-            onThemeChanged: (_) {},
           ),
         ),
       );
@@ -815,8 +812,6 @@ void main() {
         MaterialApp(
           home: NotebookLibraryScreen(
             library: library,
-            dark: false,
-            onThemeChanged: (_) {},
           ),
         ),
       );
@@ -873,8 +868,6 @@ void main() {
         MaterialApp(
           home: NotebookLibraryScreen(
             library: library,
-            dark: false,
-            onThemeChanged: (_) {},
           ),
         ),
       );
@@ -1093,14 +1086,14 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () => returns++,
             onShowInbox: () {},
           ),
         ),
       );
-      await tester.tap(find.byTooltip('Rename notebook'));
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename notebook'));
       await tester.pumpAndSettle();
       expect(
         find.text('Display name only. The notebook folder is not renamed.'),
@@ -1112,7 +1105,9 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
       expect(catalog.changes, isEmpty);
-      await tester.tap(find.byTooltip('Rename notebook'));
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename notebook'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'Research');
       catalog.onList = (_) async => _directory(name: 'Research');
@@ -1120,24 +1115,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, 'Research'), findsOneWidget);
       expect(catalog.changes.single, ['renameNotebook', 'Research']);
-      await tester.tap(find.byTooltip('Rename notebook'));
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rename notebook'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'Applied name');
       catalog.onList = (_) async => throw const CoreException(6, 'Read failed');
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await tester.pumpAndSettle();
       expect(find.textContaining('It was not rolled back.'), findsOneWidget);
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
       expect(
         tester
-            .widget<IconButton>(
+            .widget<PopupMenuItem<String>>(
               find.ancestor(
-                of: find.byTooltip('Rename notebook'),
-                matching: find.byType(IconButton),
+                of: find.text('Rename notebook'),
+                matching: find.byType(PopupMenuItem<String>),
               ),
             )
-            .onPressed,
-        isNull,
+            .enabled,
+        isFalse,
       );
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Notebooks'));
       expect(returns, 1);
       await harness.workspace.shutdown();
@@ -1172,8 +1173,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () => returns++,
             onShowInbox: () {},
           ),
@@ -1197,8 +1196,6 @@ void main() {
         MaterialApp(
           home: NotebookLibraryScreen(
             library: library,
-            dark: false,
-            onThemeChanged: (_) {},
           ),
         ),
       );
@@ -1327,18 +1324,23 @@ void main() {
     (tester) async {
       final library = _Library()..value = NotebookLibraryState(stale: false);
       addTearDown(library.dispose);
-      bool? dark;
+      VNoteAppearance? appearance;
       await tester.pumpWidget(
         MaterialApp(
           home: NotebookLibraryScreen(
             library: library,
-            dark: false,
-            onThemeChanged: (value) => dark = value,
+            appearance: const VNoteAppearance(themeMode: ThemeMode.light),
+            onAppearanceChanged: (value) => appearance = value,
           ),
         ),
       );
-      await tester.tap(find.byTooltip('Use dark theme'));
-      expect(dark, isTrue);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dark'));
+      await tester.pumpAndSettle();
+      expect(appearance?.themeMode, ThemeMode.dark);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('New notebook'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '   ');
@@ -2397,8 +2399,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -2475,8 +2475,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -2542,8 +2540,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -2628,8 +2624,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -2708,8 +2702,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),
@@ -2774,8 +2766,6 @@ void main() {
             transferReserved: false,
             onImportFiles: (_, _, _) async =>
                 throw StateError('Unexpected import'),
-            dark: false,
-            onThemeChanged: (_) {},
             onShowNotebooks: () {},
             onShowInbox: () {},
           ),

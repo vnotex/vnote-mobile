@@ -1852,5 +1852,15 @@
   "m35905a0d4d9e7da2": "Incoming sharing is paused until retained staging is at most 3 GiB. Existing work is preserved.",
   "m7bb1751119c4ca96": "Shared item error share_quota. Share storage is full. Clean up finished outgoing shares or settle inbox items and history. For a prepared notebook or resource export, use Save As instead.",
   "mdd4a2ac4b9cc0e56": "Share storage is full. Clean up finished outgoing shares or settle inbox items and history. For a prepared notebook or resource export, use Save As instead.",
-  "@mdd4a2ac4b9cc0e56": {"errorCode": "share_quota"}
+  "@mdd4a2ac4b9cc0e56": {"errorCode": "share_quota"},
+  "m_ux_settings": "Settings",
+  "m_ux_appearance": "Appearance",
+  "m_ux_system": "System",
+  "m_ux_light": "Light",
+  "m_ux_dark": "Dark",
+  "m_ux_high_contrast": "High contrast",
+  "m_ux_high_contrast_desc": "Increases text, icon, and border contrast.",
+  "m_ux_more_options": "More options",
+  "m_ux_settings_and_legal": "Settings and legal",
+  "m_ux_close": "Close"
 }

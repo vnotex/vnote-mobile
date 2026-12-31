@@ -989,6 +989,15 @@ final class CoreNotebook
   String get nativeNotices =>
       native.vxm_native_notices().cast<Utf8>().toDartString();
 
+  /// Owner-independent bundled native notices accessor for surfaces without an open notebook.
+  static String readNativeNotices() {
+    try {
+      return native.vxm_native_notices().cast<Utf8>().toDartString();
+    } catch (_) {
+      return '';
+    }
+  }
+
   Pointer<native.VxmHost> _usableHandle() {
     final handle = _handle;
     if (handle == null || _nextRequest > _maxInteger) {

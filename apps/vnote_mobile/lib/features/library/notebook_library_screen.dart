@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:vxcore_bridge/vxcore_bridge.dart';
 
 import '../../l10n/app_strings.dart';
-import '../../l10n/locale_settings.dart';
+import '../../app/vnote_theme.dart';
+import '../about/settings_sheet.dart';
 import '../../services/notebook_library.dart';
 import '../../services/notebook_export.dart';
 import '../../services/notebook_import.dart';
@@ -17,14 +18,14 @@ import '../sync/notebook_sync_panel.dart';
 class NotebookLibraryScreen extends StatefulWidget {
   const NotebookLibraryScreen({
     required this.library,
-    required this.dark,
-    required this.onThemeChanged,
+    this.appearance = const VNoteAppearance(),
+    this.onAppearanceChanged,
     super.key,
   });
 
   final NotebookLibrary library;
-  final bool dark;
-  final ValueChanged<bool> onThemeChanged;
+  final VNoteAppearance appearance;
+  final ValueChanged<VNoteAppearance>? onAppearanceChanged;
 
   @override
   State<NotebookLibraryScreen> createState() => _NotebookLibraryScreenState();
@@ -148,16 +149,17 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
         appBar: AppBar(
           title: Text(AppStrings.of(context).text('Notebooks')),
           actions: [
-            const LanguageMenu(),
             IconButton(
-              tooltip: widget.dark ? AppStrings.of(context).text('Use light theme') : AppStrings.of(context).text('Use dark theme'),
-              onPressed: () => widget.onThemeChanged(!widget.dark),
-              icon: Icon(
-                widget.dark
-                    ? Icons.light_mode_outlined
-                    : Icons.dark_mode_outlined,
+              tooltip: AppStrings.of(context).text('Settings'),
+              onPressed: () => showVNoteSettingsSheet(
+                context,
+                appearance: widget.appearance,
+                onAppearanceChanged: widget.onAppearanceChanged,
+                nativeNotices: library.nativeNotices,
               ),
+              icon: const Icon(Icons.settings_outlined),
             ),
+            const SizedBox(width: 4),
           ],
         ),
         body: SafeArea(

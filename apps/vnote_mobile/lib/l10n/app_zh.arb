@@ -1852,5 +1852,15 @@
   "m35905a0d4d9e7da2": "在保留的暂存数据降至不超过 3 GiB 之前，暂停接收分享。已有工作会被保留。",
   "m7bb1751119c4ca96": "分享项错误 share_quota。分享存储已满。请清理已完成的发送分享，或处理收件箱项目和历史记录。对于已准备好的笔记本或资源导出，请改用“另存为”。",
   "mdd4a2ac4b9cc0e56": "分享存储已满。请清理已完成的发送分享，或处理收件箱项目和历史记录。对于已准备好的笔记本或资源导出，请改用“另存为”。",
-  "@mdd4a2ac4b9cc0e56": {"errorCode": "share_quota"}
+  "@mdd4a2ac4b9cc0e56": {"errorCode": "share_quota"},
+  "m_ux_settings": "设置",
+  "m_ux_appearance": "外观",
+  "m_ux_system": "跟随系统",
+  "m_ux_light": "浅色",
+  "m_ux_dark": "深色",
+  "m_ux_high_contrast": "高对比度",
+  "m_ux_high_contrast_desc": "增强文字、图标和边框的对比度。",
+  "m_ux_more_options": "更多选项",
+  "m_ux_settings_and_legal": "设置与法律声明",
+  "m_ux_close": "关闭"
 }

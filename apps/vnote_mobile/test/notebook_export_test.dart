@@ -171,8 +171,6 @@ void main() {
   Widget screen(NotebookLibrary library) => MaterialApp(
     home: NotebookLibraryScreen(
       library: library,
-      dark: false,
-      onThemeChanged: (_) {},
     ),
   );
 

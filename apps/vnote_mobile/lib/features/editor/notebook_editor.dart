@@ -8,8 +8,8 @@ import 'package:vxcore_bridge/vxcore_bridge.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../l10n/app_strings.dart';
-import '../../l10n/locale_settings.dart';
 import '../../app/adaptive_workspace.dart';
+import '../../app/vnote_theme.dart';
 import '../../services/editor_session.dart';
 import '../../services/managed_notebook_storage.dart';
 import '../../services/notebook_session.dart';
@@ -20,7 +20,7 @@ import '../../services/web_surface_platform.dart';
 import '../../services/transfer_worker.dart' show runPreviewStore;
 import '../preview/notebook_preview.dart';
 import '../resources/resource_panel.dart';
-import '../about/license_sheet.dart';
+import '../about/settings_sheet.dart';
 import '../sync/notebook_sync_panel.dart';
 import '../../services/notebook_sync.dart';
 
@@ -30,16 +30,16 @@ class NotebookEditor extends StatefulWidget {
     required this.session,
     required this.library,
     required this.surfaces,
-    required this.dark,
-    required this.onThemeChanged,
+    this.appearance = const VNoteAppearance(),
+    this.onAppearanceChanged,
     super.key,
   });
   final NotebookWorkspace workspace;
   final NotebookSession session;
   final NotebookLibrary library;
   final WebSurfacePlatform surfaces;
-  final bool dark;
-  final ValueChanged<bool> onThemeChanged;
+  final VNoteAppearance appearance;
+  final ValueChanged<VNoteAppearance>? onAppearanceChanged;
   @override
   State<NotebookEditor> createState() => _NotebookEditorState();
 }
@@ -80,8 +80,8 @@ class _NotebookEditorState extends State<NotebookEditor> {
   SurfacePreferences _preferences() {
     final media = MediaQuery.of(context);
     return SurfacePreferences(
-      dark: widget.dark,
-      highContrast: media.highContrast,
+      dark: widget.appearance.isDark(context),
+      highContrast: widget.appearance.isHighContrast(context),
       fontScale: (media.textScaler.scale(16) / 16).clamp(0.75, 3).toDouble(),
       reducedMotion: media.disableAnimations,
     );
@@ -540,13 +540,57 @@ class _NotebookEditorState extends State<NotebookEditor> {
           appBar: AppBar(
             title: Text(state.note == null ? AppStrings.of(context).text('Note') : '${state.note!.notebookName} / ${state.note!.path}'),
             actions: [
-              const LanguageMenu(),
-              SizedBox(width: 144, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-              IconButton(tooltip: AppStrings.of(context).text('Attachments and images'), onPressed: state.note != null && !state.busy && !state.syncBusy ? _showResources : null, icon: const Icon(Icons.attach_file)),
-              IconButton(tooltip: AppStrings.of(context).text('WebDAV synchronization'), icon: const Icon(Icons.sync), onPressed: state.restartRequired ? null : () => showNotebookSyncPanel(context, widget.workspace.synchronization)),
-              IconButton(tooltip: AppStrings.of(context).text('Legal notices'), icon: const Icon(Icons.info_outline), onPressed: () => showNotebookLicenses(context, _notebook.nativeNotices)),
-              ]))),
-              if (!state.restartRequired) IconButton(tooltip: AppStrings.of(context).text('Return to notebook'), onPressed: state.transitioning ? null : _requestExit, icon: const Icon(Icons.close)),
+              IconButton(
+                tooltip: AppStrings.of(context).text('Attachments and images'),
+                onPressed: state.note != null && !state.busy && !state.syncBusy
+                    ? _showResources
+                    : null,
+                icon: const Icon(Icons.attach_file_outlined),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: AppStrings.of(context).text('More options'),
+                icon: const Icon(Icons.more_vert),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'sync':
+                      if (!state.restartRequired) {
+                        unawaited(showNotebookSyncPanel(context, widget.workspace.synchronization));
+                      }
+                    case 'settings':
+                      final notices = _notebook.nativeNotices;
+                      unawaited(
+                        showVNoteSettingsSheet(
+                          context,
+                          appearance: widget.appearance,
+                          onAppearanceChanged: widget.onAppearanceChanged,
+                          nativeNotices: notices.isNotEmpty
+                              ? notices
+                              : CoreNotebook.readNativeNotices(),
+                        ),
+                      );
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'sync',
+                    enabled: !state.restartRequired,
+                    child: Text(AppStrings.of(context).text('WebDAV synchronization')),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'settings',
+                    child: Text(AppStrings.of(context).text('Settings and legal')),
+                  ),
+                ],
+              ),
+              if (!state.restartRequired) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: AppStrings.of(context).text('Return to notebook'),
+                  onPressed: state.transitioning ? null : _requestExit,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
             ],
           ),
           body: SafeArea(child: LayoutBuilder(builder: (context, constraints) => Column(
@@ -588,9 +632,6 @@ class _NotebookEditorState extends State<NotebookEditor> {
                     PopupMenuItem(value: 'task', child: Text(AppStrings.of(context).text('Task list'))),
                     PopupMenuItem(value: 'link', child: Text(AppStrings.of(context).text('Link'))),
                   ]),
-                IconButton(tooltip: widget.dark ? AppStrings.of(context).text('Use light theme') : AppStrings.of(context).text('Use dark theme'),
-                  icon: Icon(widget.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-                  onPressed: () => widget.onThemeChanged(!widget.dark)),
                 if (!state.restartRequired) FilledButton(onPressed: !state.busy && state.editor?.canFlushSource == true ? () => _notebook.write(_transport) : null, child: Text(AppStrings.of(context).text('Save now'))),
                 if (!state.restartRequired) TextButton(onPressed: !state.transitioning && state.editor != null ? () => _requestBarrier(reopen: true) : null, child: Text(AppStrings.of(context).text('Reopen'))),
                 TextButton.icon(onPressed: _preview != null ? _closePreview : enabled && markdown ? _openPreview : null,

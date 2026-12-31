@@ -154,6 +154,10 @@ class NotebookLibrary extends ValueNotifier<NotebookLibraryState> {
   final EditorDrafts Function(String root) _createDrafts;
   EditorDrafts? _drafts;
   EditorDrafts? get drafts => _drafts;
+  String get nativeNotices =>
+      _workspace?.nativeNotices ??
+      _temporary?.nativeNotices ??
+      CoreNotebook.readNativeNotices();
   CohortImporter? _cohortImporter;
   ResourceTransfer? _resourceTransfer;
   CohortImportState _cohortFallback = const CohortImportState();

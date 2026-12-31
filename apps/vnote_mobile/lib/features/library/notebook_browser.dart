@@ -5,10 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:vxcore_bridge/vxcore_bridge.dart';
 
 import '../../l10n/app_strings.dart';
-import '../../l10n/locale_settings.dart';
+import '../../app/vnote_theme.dart';
 import '../../services/notebook_workspace.dart';
 import '../../services/document_transfer_platform.dart';
-import '../about/license_sheet.dart';
+import '../about/settings_sheet.dart';
 import '../sync/notebook_sync_panel.dart';
 import '../../services/notebook_sync.dart';
 
@@ -16,18 +16,18 @@ class NotebookBrowser extends StatefulWidget {
   const NotebookBrowser({
     required this.workspace,
     required this.onShowInbox,
-    required this.dark,
-    required this.onThemeChanged,
     required this.onShowNotebooks,
     required this.transferReserved,
     required this.onImportFiles,
+    this.appearance = const VNoteAppearance(),
+    this.onAppearanceChanged,
     super.key,
   });
 
   final NotebookWorkspace workspace;
   final VoidCallback onShowInbox;
-  final bool dark;
-  final ValueChanged<bool> onThemeChanged;
+  final VNoteAppearance appearance;
+  final ValueChanged<VNoteAppearance>? onAppearanceChanged;
   final VoidCallback onShowNotebooks;
   final bool transferReserved;
   final Future<void> Function(CoreDirectory, DocumentImportKind, String)
@@ -206,41 +206,57 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
               icon: const Icon(Icons.library_books_outlined),
             ),
             actions: [
-              const LanguageMenu(),
-              SizedBox(width: 144, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-              IconButton(tooltip: AppStrings.of(context).text('WebDAV synchronization'),
-                onPressed: state.closed ? null : () => showNotebookSyncPanel(context, _workspace.synchronization),
-                icon: const Icon(Icons.sync)),
-              IconButton(
-                tooltip: AppStrings.of(context).text('Rename notebook'),
-                onPressed: state.canMutate
-                    ? () => _renameNotebook(directory!)
-                    : null,
-                icon: const Icon(Icons.drive_file_rename_outline),
-              ),
               IconButton(
                 tooltip: AppStrings.of(context).text('Search notebook'),
                 onPressed: state.canMutate && !_showSearch
                     ? () => setState(() => _showSearch = true)
                     : null,
-                icon: const Icon(Icons.search),
+                icon: const Icon(Icons.search_outlined),
               ),
+              const SizedBox(width: 8),
               IconButton(
-                tooltip: widget.dark ? AppStrings.of(context).text('Use light theme') : AppStrings.of(context).text('Use dark theme'),
-                onPressed: () => widget.onThemeChanged(!widget.dark),
-                icon: Icon(
-                  widget.dark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                ),
+                tooltip: AppStrings.of(context).text('WebDAV synchronization'),
+                onPressed: state.closed
+                    ? null
+                    : () => showNotebookSyncPanel(context, _workspace.synchronization),
+                icon: const Icon(Icons.sync),
               ),
-              IconButton(
-                tooltip: AppStrings.of(context).text('Legal notices'),
-                onPressed: () =>
-                    showNotebookLicenses(context, _workspace.nativeNotices),
-                icon: const Icon(Icons.info_outline),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: AppStrings.of(context).text('More options'),
+                icon: const Icon(Icons.more_vert),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'rename':
+                      if (state.canMutate && directory != null) {
+                        unawaited(_renameNotebook(directory));
+                      }
+                    case 'settings':
+                      final notices = _workspace.nativeNotices;
+                      unawaited(
+                        showVNoteSettingsSheet(
+                          context,
+                          appearance: widget.appearance,
+                          onAppearanceChanged: widget.onAppearanceChanged,
+                          nativeNotices: notices.isNotEmpty
+                              ? notices
+                              : CoreNotebook.readNativeNotices(),
+                        ),
+                      );
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'rename',
+                    enabled: state.canMutate && directory != null,
+                    child: Text(AppStrings.of(context).text('Rename notebook')),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'settings',
+                    child: Text(AppStrings.of(context).text('Settings and legal')),
+                  ),
+                ],
               ),
-              ]))),
             ],
           ),
           body: SafeArea(
