@@ -221,6 +221,7 @@ class _NotebookEditorState extends State<NotebookEditor> {
     } on Object catch (error) {
       if (_current(editor, epoch)) {
         _notebook.unbindTransport(_transport);
+        if (!_loadSent) _webView = null;
         editor.reportTransportError(_describe(error));
         setState(() {});
       }
@@ -593,77 +594,563 @@ class _NotebookEditorState extends State<NotebookEditor> {
               ],
             ],
           ),
-          body: SafeArea(child: LayoutBuilder(builder: (context, constraints) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConstrainedBox(constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.5),
-                child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (state.busy) const LinearProgressIndicator(),
-              ValueListenableBuilder<NotebookSyncState>(valueListenable: widget.workspace.synchronization,
-                builder: (context, sync, _) => TextButton.icon(
-                  onPressed: state.restartRequired ? null : () => showNotebookSyncPanel(context, widget.workspace.synchronization),
-                  icon: const Icon(Icons.cloud_outlined), label: Text(notebookSyncStatus(context, sync)))),
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), child: Semantics(liveRegion: true,
-                child: Text(editor == null ? AppStrings.of(context).text('Opening selected note…') : AppStrings.of(context).text('{value} · Received {receivedRevision} · Draft {draftRevision} · Saved {value4}', {'value': (saved ? AppStrings.of(context).text('Saved locally') : AppStrings.of(context).text('Unwritten changes')).toString(), 'receivedRevision': (state.receivedRevision).toString(), 'draftRevision': (state.draftRevision).toString(), 'value4': (state.onDiskRevision ?? AppStrings.of(context).text('none')).toString()})))),
-              if (!state.restartRequired) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(
-                state.writing ? AppStrings.of(context).text('Saving revision {value}; newer input remains editable.', {'value': (state.inFlightRevision ?? AppStrings.of(context).text('captured')).toString()})
-                    : AppStrings.of(context).text('Foreground autosave is enabled. Only acknowledged durable prefixes survive supported process restart.'),
-                style: Theme.of(context).textTheme.bodySmall)),
-              if (state.note != null && state.note!.lineEnding != 0)
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(AppStrings.of(context).text('Edited writes use {value} line endings; opening preserves exact source.', {'value': (switch(state.note!.lineEnding) {1 => 'LF', 2 => 'CRLF', 3 => 'CR', _ => AppStrings.of(context).text('core-specified')}).toString()}))),
-              Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-                IconButton(tooltip: AppStrings.of(context).text('Undo'), icon: const Icon(Icons.undo), onPressed: enabled && (!_showPreview || constraints.maxWidth >= 1000) ? () => _command('undo') : null),
-                IconButton(tooltip: AppStrings.of(context).text('Redo'), icon: const Icon(Icons.redo), onPressed: enabled && (!_showPreview || constraints.maxWidth >= 1000) ? () => _command('redo') : null),
-                PopupMenuButton<String>(tooltip: AppStrings.of(context).text('Format Markdown'), icon: const Icon(Icons.text_format), enabled: enabled && markdown && (!_showPreview || constraints.maxWidth >= 1000),
-                  onSelected: (action) => unawaited(_format(action)), itemBuilder: (_) => [
-                    PopupMenuItem(value: 'bold', child: Text(AppStrings.of(context).text('Bold'))),
-                    PopupMenuItem(value: 'italic', child: Text(AppStrings.of(context).text('Italic'))),
-                    PopupMenuItem(value: 'code', child: Text(AppStrings.of(context).text('Inline code'))),
-                    PopupMenuItem(value: 'fence', child: Text(AppStrings.of(context).text('Code block'))),
-                    PopupMenuItem(value: 'heading-1', child: Text(AppStrings.of(context).text('Heading 1'))),
-                    PopupMenuItem(value: 'heading-2', child: Text(AppStrings.of(context).text('Heading 2'))),
-                    PopupMenuItem(value: 'heading-3', child: Text(AppStrings.of(context).text('Heading 3'))),
-                    PopupMenuItem(value: 'heading-4', child: Text(AppStrings.of(context).text('Heading 4'))),
-                    PopupMenuItem(value: 'heading-5', child: Text(AppStrings.of(context).text('Heading 5'))),
-                    PopupMenuItem(value: 'heading-6', child: Text(AppStrings.of(context).text('Heading 6'))),
-                    PopupMenuItem(value: 'quote', child: Text(AppStrings.of(context).text('Block quote'))),
-                    PopupMenuItem(value: 'bullet', child: Text(AppStrings.of(context).text('Bullet list'))),
-                    PopupMenuItem(value: 'ordered', child: Text(AppStrings.of(context).text('Numbered list'))),
-                    PopupMenuItem(value: 'task', child: Text(AppStrings.of(context).text('Task list'))),
-                    PopupMenuItem(value: 'link', child: Text(AppStrings.of(context).text('Link'))),
-                  ]),
-                if (!state.restartRequired) FilledButton(onPressed: !state.busy && state.editor?.canFlushSource == true ? () => _notebook.write(_transport) : null, child: Text(AppStrings.of(context).text('Save now'))),
-                if (!state.restartRequired) TextButton(onPressed: !state.transitioning && state.editor != null ? () => _requestBarrier(reopen: true) : null, child: Text(AppStrings.of(context).text('Reopen'))),
-                TextButton.icon(onPressed: _preview != null ? _closePreview : enabled && markdown ? _openPreview : null,
-                  icon: Icon(_preview != null ? Icons.code : Icons.preview_outlined), label: Text(_preview != null ? AppStrings.of(context).text('Source') : AppStrings.of(context).text('Preview'))),
-              ]),
-              if (error != null) ConstrainedBox(constraints: const BoxConstraints(maxHeight: 180), child: ColoredBox(
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: SingleChildScrollView(padding: const EdgeInsets.all(8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SelectableText(AppStrings.of(context).message(error)),
-                  if (editor != null) Wrap(children: [
-                    TextButton(onPressed: _copyReceivedText, child: Text(AppStrings.of(context).text('Copy received source'))),
-                    if (!state.restartRequired) ...[
-                      if (state.syncRecoveryRequired) TextButton(onPressed: () => widget.workspace.synchronization.recover(), child: Text(AppStrings.of(context).text('Recover sync')))
-                      else TextButton(onPressed: state.transitioning ? null : _recoverView, child: Text(AppStrings.of(context).text('Recover editor view'))),
-                      TextButton(onPressed: !state.busy && state.editor?.canFlushSource == true ? () => _notebook.write(_transport) : null, child: Text(AppStrings.of(context).text('Retry save / reconcile'))),
-                    ],
-                  ]) else if (!state.busy) TextButton(onPressed: _notebook.retryOpen, child: Text(AppStrings.of(context).text('Retry open'))),
-                ])),
-              )),
-              ]))),
-              Expanded(child: Stack(children: [
-                Positioned.fill(child: AdaptiveEditorPanes(
-                  showPreview: _showPreview,
-                  source: _webView == null
-                    ? Center(child: state.loading ? const CircularProgressIndicator() : Text(AppStrings.of(context).text('Native source is retained while the secure editor is unavailable.')))
-                    : WebViewWidget(key: ValueKey(_webEpoch), controller: _webView!),
-                  preview: _preview == null ? const SizedBox.shrink() : NotebookPreview(session: _preview!, onSource: () => unawaited(_closePreview()), onRefresh: () => unawaited(_refreshPreview())),
-                )),
-                if (_preview != null && !_showPreview && !_preview!.retiring) Align(alignment: Alignment.bottomCenter, child: LinearProgressIndicator(semanticsLabel: AppStrings.of(context).text('Capturing preview source'))),
-              ])),
-            ],
-          ))),
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final strings = AppStrings.of(context);
+                final tokens = VNoteSemanticColors.of(context);
+                final formatEnabled =
+                    enabled &&
+                    markdown &&
+                    (!_showPreview || constraints.maxWidth >= 1000);
+                final undoRedoEnabled =
+                    enabled && (!_showPreview || constraints.maxWidth >= 1000);
+                final durabilityColor = editor == null
+                    ? tokens.mutedForeground
+                    : error != null
+                    ? tokens.destructive
+                    : saved
+                    ? tokens.success
+                    : state.writing
+                    ? tokens.accent
+                    : tokens.warning;
+                final showAccessoryBar = constraints.maxHeight >= 112;
+                final maxHeaderHeight =
+                    ((constraints.maxHeight - (showAccessoryBar ? 60.0 : 0.0)) *
+                            0.4)
+                        .clamp(0.0, double.infinity);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: maxHeaderHeight),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (state.busy) const LinearProgressIndicator(),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.muted,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: tokens.border,
+                                        width: tokens.borderWidth,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        ExcludeSemantics(
+                                          child: Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: BoxDecoration(
+                                              color: durabilityColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            editor == null
+                                                ? strings.text(
+                                                    'Opening selected note…',
+                                                  )
+                                                : strings.text(
+                                                    '{value} · Received {receivedRevision} · Draft {draftRevision} · Saved {value4}',
+                                                    {
+                                                      'value': (saved
+                                                              ? strings.text(
+                                                                  'Saved locally',
+                                                                )
+                                                              : strings.text(
+                                                                  'Unwritten changes',
+                                                                ))
+                                                          .toString(),
+                                                      'receivedRevision':
+                                                          state.receivedRevision
+                                                              .toString(),
+                                                      'draftRevision':
+                                                          state.draftRevision
+                                                              .toString(),
+                                                      'value4':
+                                                          (state.onDiskRevision ??
+                                                                  strings.text(
+                                                                    'none',
+                                                                  ))
+                                                              .toString(),
+                                                    },
+                                                  ),
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.bodySmall,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                ValueListenableBuilder<NotebookSyncState>(
+                                  valueListenable:
+                                      widget.workspace.synchronization,
+                                  builder: (context, sync, _) =>
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor: tokens.muted,
+                                          shape: const StadiumBorder(),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 8,
+                                          ),
+                                        ),
+                                        onPressed: state.restartRequired
+                                            ? null
+                                            : () => showNotebookSyncPanel(
+                                                context,
+                                                widget
+                                                    .workspace
+                                                    .synchronization,
+                                              ),
+                                        icon: const Icon(
+                                          Icons.cloud_outlined,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          notebookSyncStatus(context, sync),
+                                        ),
+                                      ),
+                                ),
+                                if (markdown || _preview != null)
+                                  OutlinedButton.icon(
+                                    onPressed: _preview != null
+                                        ? _closePreview
+                                        : enabled && markdown
+                                        ? _openPreview
+                                        : null,
+                                    icon: Icon(
+                                      _preview != null
+                                          ? Icons.code
+                                          : Icons.visibility_outlined,
+                                    ),
+                                    label: Text(
+                                      _preview != null
+                                          ? strings.text('Source')
+                                          : strings.text('Preview'),
+                                    ),
+                                  ),
+                                if (!state.restartRequired)
+                                  TextButton(
+                                    onPressed:
+                                        !state.transitioning &&
+                                            state.editor != null
+                                        ? () => _requestBarrier(reopen: true)
+                                        : null,
+                                    child: Text(strings.text('Reopen')),
+                                  ),
+                              ],
+                            ),
+                            if (!state.restartRequired) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                state.writing
+                                    ? strings.text(
+                                        'Saving revision {value}; newer input remains editable.',
+                                        {
+                                          'value': (state.inFlightRevision ??
+                                                  strings.text('captured'))
+                                              .toString(),
+                                        },
+                                      )
+                                    : strings.text(
+                                        'Foreground autosave is enabled. Only acknowledged durable prefixes survive supported process restart.',
+                                      ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.mutedForeground),
+                              ),
+                            ],
+                            if (state.note != null &&
+                                state.note!.lineEnding != 0)
+                              Text(
+                                strings.text(
+                                  'Edited writes use {value} line endings; opening preserves exact source.',
+                                  {
+                                    'value': (switch (state.note!.lineEnding) {
+                                      1 => 'LF',
+                                      2 => 'CRLF',
+                                      3 => 'CR',
+                                      _ => strings.text('core-specified'),
+                                    }).toString(),
+                                  },
+                                ),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.mutedForeground),
+                              ),
+                            if (error != null) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.errorContainer,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: tokens.destructive,
+                                    width: tokens.borderWidth,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SelectableText(strings.message(error)),
+                                    if (editor != null)
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          TextButton(
+                                            onPressed: _copyReceivedText,
+                                            child: Text(
+                                              strings.text(
+                                                'Copy received source',
+                                              ),
+                                            ),
+                                          ),
+                                          if (!state.restartRequired) ...[
+                                            if (state.syncRecoveryRequired)
+                                              TextButton(
+                                                onPressed: () => widget
+                                                    .workspace
+                                                    .synchronization
+                                                    .recover(),
+                                                child: Text(
+                                                  strings.text('Recover sync'),
+                                                ),
+                                              )
+                                            else
+                                              TextButton(
+                                                onPressed: state.transitioning
+                                                    ? null
+                                                    : _recoverView,
+                                                child: Text(
+                                                  strings.text(
+                                                    'Recover editor view',
+                                                  ),
+                                                ),
+                                              ),
+                                            TextButton(
+                                              onPressed:
+                                                  !state.busy &&
+                                                      state
+                                                              .editor
+                                                              ?.canFlushSource ==
+                                                          true
+                                                  ? () =>
+                                                        _notebook.write(
+                                                          _transport,
+                                                        )
+                                                  : null,
+                                              child: Text(
+                                                strings.text(
+                                                  'Retry save / reconcile',
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      )
+                                    else if (!state.busy)
+                                      TextButton(
+                                        onPressed: _notebook.retryOpen,
+                                        child: Text(strings.text('Retry open')),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: AdaptiveEditorPanes(
+                              showPreview: _showPreview,
+                              source: _webView == null
+                                  ? Center(
+                                      child: SingleChildScrollView(
+                                        padding: const EdgeInsets.all(24),
+                                        child: state.loading
+                                            ? const CircularProgressIndicator()
+                                            : Card(
+                                                child: Padding(
+                                                  padding: const EdgeInsets.all(
+                                                    20,
+                                                  ),
+                                                  child: Column(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        Icons.shield_outlined,
+                                                        size: 40,
+                                                        color: tokens.warning,
+                                                      ),
+                                                      const SizedBox(
+                                                        height: 12,
+                                                      ),
+                                                      Text(
+                                                        strings.text(
+                                                          'Native source is retained while the secure editor is unavailable.',
+                                                        ),
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                      ),
+                                    )
+                                  : WebViewWidget(
+                                      key: ValueKey(_webEpoch),
+                                      controller: _webView!,
+                                    ),
+                              preview: _preview == null
+                                  ? const SizedBox.shrink()
+                                  : NotebookPreview(
+                                      session: _preview!,
+                                      onSource: () =>
+                                          unawaited(_closePreview()),
+                                      onRefresh: () =>
+                                          unawaited(_refreshPreview()),
+                                    ),
+                            ),
+                          ),
+                          if (_preview != null &&
+                              !_showPreview &&
+                              !_preview!.retiring)
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: LinearProgressIndicator(
+                                semanticsLabel: strings.text(
+                                  'Capturing preview source',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (showAccessoryBar)
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 52),
+                        decoration: BoxDecoration(
+                        color: tokens.card,
+                        border: Border(
+                          top: BorderSide(
+                            color: tokens.border,
+                            width: tokens.borderWidth,
+                          ),
+                        ),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: strings.text('Undo'),
+                            icon: const Icon(Icons.undo_outlined),
+                            onPressed: undoRedoEnabled
+                                ? () => _command('undo')
+                                : null,
+                          ),
+                          IconButton(
+                            tooltip: strings.text('Redo'),
+                            icon: const Icon(Icons.redo_outlined),
+                            onPressed: undoRedoEnabled
+                                ? () => _command('redo')
+                                : null,
+                          ),
+                          Expanded(
+                            child: markdown
+                                ? SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
+                                        PopupMenuButton<String>(
+                                          tooltip: strings.text(
+                                            'Format Markdown',
+                                          ),
+                                          icon: const Icon(Icons.text_format),
+                                          enabled: formatEnabled,
+                                          onSelected: (action) =>
+                                              unawaited(_format(action)),
+                                          itemBuilder: (_) => [
+                                            PopupMenuItem(
+                                              value: 'bold',
+                                              child: Text(strings.text('Bold')),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'italic',
+                                              child: Text(
+                                                strings.text('Italic'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'code',
+                                              child: Text(
+                                                strings.text('Inline code'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'fence',
+                                              child: Text(
+                                                strings.text('Code block'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-1',
+                                              child: Text(
+                                                strings.text('Heading 1'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-2',
+                                              child: Text(
+                                                strings.text('Heading 2'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-3',
+                                              child: Text(
+                                                strings.text('Heading 3'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-4',
+                                              child: Text(
+                                                strings.text('Heading 4'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-5',
+                                              child: Text(
+                                                strings.text('Heading 5'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'heading-6',
+                                              child: Text(
+                                                strings.text('Heading 6'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'quote',
+                                              child: Text(
+                                                strings.text('Block quote'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'bullet',
+                                              child: Text(
+                                                strings.text('Bullet list'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'ordered',
+                                              child: Text(
+                                                strings.text('Numbered list'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'task',
+                                              child: Text(
+                                                strings.text('Task list'),
+                                              ),
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'link',
+                                              child: Text(strings.text('Link')),
+                                            ),
+                                          ],
+                                        ),
+                                        IconButton(
+                                          tooltip: strings.text('Bold'),
+                                          icon: const Icon(Icons.format_bold),
+                                          onPressed: formatEnabled
+                                              ? () => unawaited(_format('bold'))
+                                              : null,
+                                        ),
+                                        IconButton(
+                                          tooltip: strings.text('Italic'),
+                                          icon: const Icon(Icons.format_italic),
+                                          onPressed: formatEnabled
+                                              ? () =>
+                                                    unawaited(_format('italic'))
+                                              : null,
+                                        ),
+                                        IconButton(
+                                          tooltip: strings.text('Inline code'),
+                                          icon: const Icon(Icons.code),
+                                          onPressed: formatEnabled
+                                              ? () => unawaited(_format('code'))
+                                              : null,
+                                        ),
+                                        IconButton(
+                                          tooltip: strings.text('Task list'),
+                                          icon: const Icon(
+                                            Icons.check_box_outlined,
+                                          ),
+                                          onPressed: formatEnabled
+                                              ? () => unawaited(_format('task'))
+                                              : null,
+                                        ),
+                                        IconButton(
+                                          tooltip: strings.text('Link'),
+                                          icon: const Icon(Icons.link_outlined),
+                                          onPressed: formatEnabled
+                                              ? () => unawaited(_format('link'))
+                                              : null,
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          if (!state.restartRequired)
+                            FilledButton(
+                              onPressed:
+                                  !state.busy &&
+                                      state.editor?.canFlushSource == true
+                                  ? () => _notebook.write(_transport)
+                                  : null,
+                              child: Text(strings.text('Save now')),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
         ),
       );
     },
