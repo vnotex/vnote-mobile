@@ -1154,8 +1154,6 @@ void main() {
       });
       await tester.pumpAndSettle();
       if (format == CoreExportFormat.filesAndAssets) {
-        await tester.tap(find.byType(DropdownButton<CoreExportFormat>));
-        await tester.pumpAndSettle();
         await tester.tap(find.text('Files and assets').last);
         await tester.pumpAndSettle();
       }
@@ -1273,8 +1271,6 @@ void main() {
     await tester.pumpWidget(screen(library));
     final captured = library.value;
     await tester.tap(find.byTooltip('Export $notebookName'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButton<CoreExportFormat>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Files and assets').last);
     await tester.pumpAndSettle();

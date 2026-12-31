@@ -4,6 +4,7 @@ import 'package:vxcore_bridge/vxcore_bridge.dart';
 
 import '../../l10n/app_strings.dart';
 import '../../app/vnote_theme.dart';
+import '../../app/adaptive_workspace.dart';
 import '../about/settings_sheet.dart';
 import '../../services/notebook_library.dart';
 import '../../services/notebook_export.dart';
@@ -68,65 +69,252 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
     ManagedNotebookEntry entry,
   ) async {
     if (!_isCurrent(library, snapshot)) return;
+    final hasDrafts = entry.notebookId != null &&
+        (library.drafts?.value.entries.any(
+              (record) => !record.resolved && record.notebookId == entry.notebookId,
+            ) ==
+            true);
     var selected = CoreExportFormat.notebook;
     final format = await showDialog<CoreExportFormat>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(scrollable: true, 
-          title: Text(AppStrings.of(context).text('Export “{name}”?', {'name': (entry.name).toString()})),
-          content: SingleChildScrollView(
-            child: Column(
+        builder: (context, setDialogState) {
+          final strings = AppStrings.of(context);
+          final tokens = VNoteSemanticColors.of(context);
+          Widget formatCard({
+            required CoreExportFormat value,
+            required String title,
+            required String detail,
+          }) {
+            final active = selected == value;
+            return Semantics(
+              inMutuallyExclusiveGroup: true,
+              checked: active,
+              button: true,
+              label: title,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setDialogState(() => selected = value),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: active ? tokens.muted : tokens.card,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: active ? tokens.accent : tokens.controlBorder,
+                      width: active ? tokens.borderWidth + 0.5 : tokens.borderWidth,
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ExcludeSemantics(
+                        child: Icon(
+                          active
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          color: active ? tokens.accent : tokens.mutedForeground,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              detail,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            scrollable: true,
+            title: Text(strings.text('Export “{name}”?', {'name': entry.name})),
+            content: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButton<CoreExportFormat>(
-                  value: selected,
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem(
-                      value: CoreExportFormat.notebook,
-                      child: Text(AppStrings.of(context).text('Notebook backup')),
-                    ),
-                    DropdownMenuItem(
-                      value: CoreExportFormat.filesAndAssets,
-                      child: Text(AppStrings.of(context).text('Files and assets')),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      setDialogState(() => selected = value);
-                    }
-                  },
+                Text(
+                  strings.text(
+                    'Only saved content is exported. The ZIP itself is not encrypted. The notebook is not changed.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.mutedForeground,
+                  ),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  selected == CoreExportFormat.notebook
-                      ? AppStrings.of(context).text('Save a ZIP copy of the saved notebook, including attachments and recycle content. Local sync history/state is excluded.')
-                      : AppStrings.of(context).text('Save raw files and assets with their original hierarchy and unchanged bytes. Unsupported files stay opaque. The entire vx_notebook directory, including unknown files stored there, and configured recycle data are omitted. Notebook identity, tags and configuration are not backed up. This is not a notebook backup. Protected content requires Notebook backup; nothing is decrypted or converted. Links are not rewritten; references to omitted or external data and VNote IDs may not work.'),
+                if (hasDrafts) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tokens.muted,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: tokens.warning,
+                        width: tokens.borderWidth,
+                      ),
+                    ),
+                    child: Text(
+                      strings.text(
+                        'Private drafts exist for this notebook. Cancel to restore or save them first, or continue to export only saved disk content.',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                formatCard(
+                  value: CoreExportFormat.notebook,
+                  title: strings.text('Notebook backup'),
+                  detail: strings.text(
+                    'Save a ZIP copy of the saved notebook, including attachments and recycle content. Local sync history/state is excluded.',
+                  ),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  AppStrings.of(context).text('Only saved content is exported. The ZIP itself is not encrypted. The notebook is not changed.'),
+                formatCard(
+                  value: CoreExportFormat.filesAndAssets,
+                  title: strings.text('Files and assets'),
+                  detail: strings.text(
+                    'Save raw files and assets with their original hierarchy and unchanged bytes. Unsupported files stay opaque. The entire vx_notebook directory, including unknown files stored there, and configured recycle data are omitted. Notebook identity, tags and configuration are not backed up. This is not a notebook backup. Protected content requires Notebook backup; nothing is decrypted or converted. Links are not rewritten; references to omitted or external data and VNote IDs may not work.',
+                  ),
                 ),
               ],
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(AppStrings.of(context).text('Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, selected),
-              child: Text(AppStrings.of(context).text('Export ZIP')),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(strings.text('Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, selected),
+                child: Text(strings.text('Export ZIP')),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (format != null && _isCurrent(library, snapshot)) {
       await library.exportNotebook(entry, format: format);
     }
+  }
+
+  Future<void> _showInboxSheet(NotebookLibrary library) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: AnimationStyle(
+        duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 250),
+        reverseDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 180),
+      ),
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.9,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+          ),
+          child: ShareInboxPanel(library: library, showOperationErrors: true),
+        ),
+      ),
+    );
+  }
+
+  bool _hasActiveInbox(NotebookLibraryState state) =>
+      state.shareState.records.isNotEmpty ||
+      state.shareState.error != null ||
+      state.shareState.message != null;
+
+  Widget _notebookCard(
+    BuildContext context,
+    NotebookLibrary library,
+    NotebookLibraryState state,
+    ManagedNotebookEntry entry,
+    bool available,
+  ) {
+    final strings = AppStrings.of(context);
+    final tokens = VNoteSemanticColors.of(context);
+    return Card(
+      key: ObjectKey(entry),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: entry.canOpen ? tokens.border : tokens.destructive,
+          width: tokens.borderWidth,
+        ),
+      ),
+      child: ListTile(
+        key: ObjectKey(entry),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: entry.canOpen
+                ? tokens.accent.withValues(alpha: 0.12)
+                : tokens.destructive.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(
+            entry.canOpen ? Icons.menu_book_outlined : Icons.error_outline,
+            color: entry.canOpen ? tokens.accent : tokens.destructive,
+          ),
+        ),
+        title: Text(
+          entry.name,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        subtitle: entry.canOpen
+            ? Text(
+                strings.text('Managed notebook'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: tokens.mutedForeground,
+                ),
+              )
+            : Text(
+                strings.text('Unavailable: {value}', {
+                  'value': (entry.error ??
+                          strings.text('The notebook could not be opened.'))
+                      .toString(),
+                }),
+                style: TextStyle(color: tokens.destructive),
+              ),
+        trailing: IconButton(
+          tooltip: strings.text('Export {name}', {'name': entry.name}),
+          icon: const Icon(Icons.ios_share),
+          onPressed:
+              available &&
+                  !state.transferReserved &&
+                  entry.canOpen &&
+                  !state.exportState.busy &&
+                  state.exportState.prepared == null &&
+                  state.exportState.leftovers.isEmpty
+              ? () => _export(library, state, entry)
+              : null,
+        ),
+        onTap: available && entry.canOpen
+            ? () async {
+                if (_isCurrent(library, state)) {
+                  await library.openNotebook(entry);
+                }
+              }
+            : null,
+      ),
+    );
   }
 
   @override
@@ -145,12 +333,33 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
         if (state.stale && !state.closed && !state.busy)
           AppStrings.of(context).text('Refresh the library before creating or opening a notebook.'),
       ];
+      final strings = AppStrings.of(context);
+      final tokens = VNoteSemanticColors.of(context);
+      final showInlineInbox = _hasActiveInbox(state);
+      final wideViewport =
+          MediaQuery.sizeOf(context).width >= workspaceWideBreakpoint;
       return Scaffold(
         appBar: AppBar(
-          title: Text(AppStrings.of(context).text('Notebooks')),
+          title: Text(strings.text('Notebooks')),
           actions: [
             IconButton(
-              tooltip: AppStrings.of(context).text('Settings'),
+              tooltip: strings.text('Incoming shares'),
+              onPressed: state.closed ? null : () => _showInboxSheet(library),
+              icon: Badge(
+                isLabelVisible: state.shareState.records.isNotEmpty,
+                label: Text('${state.shareState.records.length}'),
+                child: const Icon(Icons.move_to_inbox_outlined),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: strings.text('Refresh'),
+              onPressed: idle ? library.refresh : null,
+              icon: const Icon(Icons.refresh),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: strings.text('Settings'),
               onPressed: () => showVNoteSettingsSheet(
                 context,
                 appearance: widget.appearance,
@@ -163,151 +372,202 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
           ],
         ),
         body: SafeArea(
-          child: LayoutBuilder(builder: (context, constraints) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConstrainedBox(constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.45),
-                child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (state.busy) const LinearProgressIndicator(),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: AppStrings.of(context).text('Refresh'),
-                    onPressed: idle ? library.refresh : null,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                  TextButton.icon(
-                    onPressed: available ? () => _create(library, state) : null,
-                    icon: const Icon(Icons.add),
-                    label: Text(AppStrings.of(context).text('New notebook')),
-                  ),
-                  TextButton.icon(
-                    onPressed: available && !state.transferReserved ? () => _connect(library, state) : null,
-                    icon: const Icon(Icons.cloud_download_outlined),
-                    label: Text(AppStrings.of(context).text('Connect WebDAV')),
-                  ),
-                  PopupMenuButton<DocumentImportKind>(
-                    tooltip: AppStrings.of(context).text('Import notebook'),
-                    icon: const Icon(Icons.file_download_outlined),
-                    enabled: available && !state.transferReserved,
-                    onSelected: (kind) async {
-                      if (_isCurrent(library, state)) {
-                        await library.prepareImport(kind);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: DocumentImportKind.zip,
-                        child: Text(AppStrings.of(context).text('Import ZIP')),
-                      ),
-                      PopupMenuItem(
-                        value: DocumentImportKind.folder,
-                        child: Text(AppStrings.of(context).text('Import folder')),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              if (messages.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 180),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: SelectableText(messages.map(AppStrings.of(context).message).join('\n')),
-                  ),
-                ),
-              ]))),
-              Expanded(
-                child: ListView.builder(
-                  itemCount:
-                      (state.entries.isEmpty ? 1 : state.entries.length) + 1,
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      return Column(
+          child: LayoutBuilder(
+            builder: (context, constraints) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (state.busy) const LinearProgressIndicator(),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          ShareInboxPanel(library: library, showOperationErrors: false),
-                          DraftRecoveryPanel(library: library),
-                          _ImportPanel(
-                            library: library,
-                            state: state.importState,
-                            available: available,
-                            closed: state.closed,
+                          FilledButton.icon(
+                            onPressed: available
+                                ? () => _create(library, state)
+                                : null,
+                            icon: const Icon(Icons.add),
+                            label: Text(strings.text('New notebook')),
                           ),
-                          _ExportPanel(
-                            library: library,
-                            state: state.exportState,
-                            closed: state.closed,
+                          OutlinedButton.icon(
+                            onPressed: available && !state.transferReserved
+                                ? () => _connect(library, state)
+                                : null,
+                            icon: const Icon(Icons.cloud_download_outlined),
+                            label: Text(strings.text('Connect WebDAV')),
                           ),
-                          _CohortPanel(
-                            library: library,
-                            state: state.cohortState,
-                            available: available,
-                            closed: state.closed,
-                          ),
-                          _ResourceTransfersPanel(
-                            library: library,
-                            state: state.resourceState,
-                            available: available,
-                            closed: state.closed,
+                          PopupMenuButton<DocumentImportKind>(
+                            tooltip: strings.text('Import notebook'),
+                            icon: const Icon(Icons.file_download_outlined),
+                            enabled: available && !state.transferReserved,
+                            onSelected: (kind) async {
+                              if (_isCurrent(library, state)) {
+                                await library.prepareImport(kind);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              PopupMenuItem(
+                                value: DocumentImportKind.zip,
+                                child: Text(strings.text('Import ZIP')),
+                              ),
+                              PopupMenuItem(
+                                value: DocumentImportKind.folder,
+                                child: Text(strings.text('Import folder')),
+                              ),
+                            ],
                           ),
                         ],
-                      );
-                    }
-                    if (state.entries.isEmpty) {
-                      return Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          state.busy
-                              ? AppStrings.of(context).text('Loading notebooks…')
-                              : state.closed
-                              ? AppStrings.of(context).text('Library closed.')
-                              : state.stale
-                              ? AppStrings.of(context).text('The notebook library is unavailable.')
-                              : AppStrings.of(context).text('No notebooks yet. Choose New notebook to create one.'),
-                        ),
-                      );
-                    }
-                    final entry = state.entries[index - 1];
-                    return ListTile(
-                      key: ObjectKey(entry),
-                      leading: Icon(
-                        entry.canOpen
-                            ? Icons.book_outlined
-                            : Icons.error_outline,
                       ),
-                      title: Text(entry.name),
-                      subtitle: entry.canOpen
-                          ? null
-                          : Text(
-                              AppStrings.of(context).text('Unavailable: {value}', {'value': (entry.error ?? AppStrings.of(context).text('The notebook could not be opened.')).toString()}),
+                      const SizedBox(height: 12),
+                      if (messages.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: state.error != null || state.closed
+                                ? Theme.of(context).colorScheme.errorContainer
+                                : tokens.muted,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: state.error != null || state.closed
+                                  ? tokens.destructive
+                                  : tokens.border,
+                              width: tokens.borderWidth,
                             ),
-                      trailing: IconButton(
-                        tooltip: AppStrings.of(context).text('Export {name}', {'name': (entry.name).toString()}),
-                        icon: const Icon(Icons.ios_share),
-                        onPressed:
-                            available &&
-                                !state.transferReserved &&
-                                entry.canOpen &&
-                                !state.exportState.busy &&
-                                state.exportState.prepared == null &&
-                                state.exportState.leftovers.isEmpty
-                            ? () => _export(library, state, entry)
-                            : null,
+                          ),
+                          child: SelectableText(
+                            messages.map(strings.message).join('\n'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (showInlineInbox) ...[
+                        ShareInboxPanel(
+                          library: library,
+                          showOperationErrors: false,
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      DraftRecoveryPanel(library: library),
+                      _ImportPanel(
+                        library: library,
+                        state: state.importState,
+                        available: available,
+                        closed: state.closed,
                       ),
-                      onTap: available && entry.canOpen
-                          ? () async {
-                              if (_isCurrent(library, state)) {
-                                await library.openNotebook(entry);
-                              }
-                            }
-                          : null,
-                    );
-                  },
+                      _ExportPanel(
+                        library: library,
+                        state: state.exportState,
+                        closed: state.closed,
+                      ),
+                      _CohortPanel(
+                        library: library,
+                        state: state.cohortState,
+                        available: available,
+                        closed: state.closed,
+                      ),
+                      _ResourceTransfersPanel(
+                        library: library,
+                        state: state.resourceState,
+                        available: available,
+                        closed: state.closed,
+                      ),
+                      if (state.entries.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 40,
+                            horizontal: 16,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.library_books_outlined,
+                                size: 48,
+                                color: tokens.mutedForeground,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                state.busy
+                                    ? strings.text('Loading notebooks…')
+                                    : state.closed
+                                    ? strings.text('Library closed.')
+                                    : state.stale
+                                    ? strings.text(
+                                        'The notebook library is unavailable.',
+                                      )
+                                    : strings.text(
+                                        'No notebooks yet. Choose New notebook to create one.',
+                                      ),
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: tokens.mutedForeground),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (wideViewport && constraints.maxWidth >= 600)
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 852),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (var i = 0; i < state.entries.length; i += 2) ...[
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: _notebookCard(
+                                          context,
+                                          library,
+                                          state,
+                                          state.entries[i],
+                                          available,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: i + 1 < state.entries.length
+                                            ? _notebookCard(
+                                                context,
+                                                library,
+                                                state,
+                                                state.entries[i + 1],
+                                                available,
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        for (final entry in state.entries) ...[
+                          _notebookCard(
+                            context,
+                            library,
+                            state,
+                            entry,
+                            available,
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          )),
+              ],
+            ),
+          ),
         ),
       );
     },
