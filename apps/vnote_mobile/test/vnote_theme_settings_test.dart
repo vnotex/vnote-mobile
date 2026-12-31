@@ -188,4 +188,53 @@ void main() {
     expect(tester.element(find.byKey(sourceKey)), same(initialSource));
     expect(tester.element(find.byKey(previewKey)), same(initialPreview));
   });
+
+  testWidgets('AdaptiveEditorPanes supports 3-mode Edit/Split/Preview while preserving ValueKey identity', (tester) async {
+    const sourceKey = ValueKey('mode-source');
+    const previewKey = ValueKey('mode-preview');
+
+    Widget harness(EditorPaneMode mode, double width) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(size: Size(width, 800)),
+        child: SizedBox(
+          width: width,
+          height: 800,
+          child: AdaptiveEditorPanes(
+            paneMode: mode,
+            source: const SizedBox(key: sourceKey, child: Text('Source')),
+            preview: const SizedBox(key: previewKey, child: Text('Preview')),
+          ),
+        ),
+      ),
+    );
+
+    await tester.binding.setSurfaceSize(const Size(1100, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(harness(EditorPaneMode.edit, 1100));
+    final sourceEl = tester.element(find.byKey(sourceKey, skipOffstage: false));
+    final previewEl = tester.element(find.byKey(previewKey, skipOffstage: false));
+    expect(find.text('Source'), findsOneWidget);
+    expect(find.text('Preview'), findsNothing);
+
+    await tester.pumpWidget(harness(EditorPaneMode.split, 1100));
+    expect(find.text('Source'), findsOneWidget);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(tester.element(find.byKey(sourceKey)), same(sourceEl));
+    expect(tester.element(find.byKey(previewKey)), same(previewEl));
+
+    await tester.pumpWidget(harness(EditorPaneMode.preview, 1100));
+    expect(find.text('Source'), findsNothing);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(tester.element(find.byKey(sourceKey, skipOffstage: false)), same(sourceEl));
+    expect(tester.element(find.byKey(previewKey)), same(previewEl));
+
+    // Narrow viewport (< 1000dp) falls back from Split to Preview-only without reparenting.
+    await tester.binding.setSurfaceSize(const Size(800, 800));
+    await tester.pumpWidget(harness(EditorPaneMode.split, 800));
+    expect(find.text('Source'), findsNothing);
+    expect(find.text('Preview'), findsOneWidget);
+    expect(tester.element(find.byKey(sourceKey, skipOffstage: false)), same(sourceEl));
+    expect(tester.element(find.byKey(previewKey)), same(previewEl));
+  });
 }

@@ -60,26 +60,37 @@ class AdaptiveWorkspace extends StatelessWidget {
   );
 }
 
+/// Display mode for the editor source and preview panes.
+enum EditorPaneMode { edit, split, preview }
+
 /// Source and preview keep the same Stack slots in phone and tablet layouts.
 /// Keep passing the same preview child while it exists, even when hidden.
 class AdaptiveEditorPanes extends StatelessWidget {
   const AdaptiveEditorPanes({
     required this.source,
     required this.preview,
-    required this.showPreview,
+    this.showPreview = false,
+    this.paneMode,
     super.key,
   });
 
   final Widget source;
   final Widget preview;
   final bool showPreview;
+  final EditorPaneMode? paneMode;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final width = math.max(constraints.maxWidth, 320.0);
-      final split = showPreview && constraints.maxWidth >= workspaceWideBreakpoint;
-      final sourceHidden = showPreview && !split;
+      final wide = constraints.maxWidth >= workspaceWideBreakpoint;
+      final effectiveMode = paneMode ??
+          (showPreview
+              ? (wide ? EditorPaneMode.split : EditorPaneMode.preview)
+              : EditorPaneMode.edit);
+      final split = effectiveMode == EditorPaneMode.split && wide;
+      final previewVisible = effectiveMode != EditorPaneMode.edit;
+      final sourceHidden = previewVisible && !split;
       return SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SizedBox(
@@ -106,10 +117,10 @@ class AdaptiveEditorPanes extends StatelessWidget {
                 left: split ? width / 2 : 0,
                 width: split ? width / 2 : width,
                 child: Offstage(
-                  offstage: !showPreview,
+                  offstage: !previewVisible,
                   child: ExcludeFocus(
-                    excluding: !showPreview,
-                    child: ExcludeSemantics(excluding: !showPreview, child: preview),
+                    excluding: !previewVisible,
+                    child: ExcludeSemantics(excluding: !previewVisible, child: preview),
                   ),
                 ),
               ),

@@ -63,11 +63,24 @@ class _NotebookEditorState extends State<NotebookEditor> {
   SurfacePreferences? _lastPreferences;
   String? _lastLocale;
   PreviewSession? _preview;
-  bool _showPreview = false;
+  EditorPaneMode _paneMode = EditorPaneMode.edit;
+  EditorPaneMode _requestedPreviewMode = EditorPaneMode.preview;
+  bool get _showPreview => _paneMode != EditorPaneMode.edit;
   Timer? _previewTimer;
   int _previewRequestedRevision = -1;
   String? _previewRoot;
   String? _initialPreviewFragment;
+  bool _showFind = false;
+  bool _findCaseSensitive = false;
+  final TextEditingController _findController = TextEditingController();
+  final FocusNode _findFocusNode = FocusNode();
+  int _findIndex = 0;
+  String _lastFindQuery = '';
+  bool _lastFindCaseSensitive = false;
+  int _lastFindRevision = -1;
+  EditorSession? _lastFindEditor;
+  NoteFindResult _findResult = NoteFindResult.empty;
+  bool _sourceVisible = true;
 
   @override
   void initState() {
@@ -137,7 +150,11 @@ class _NotebookEditorState extends State<NotebookEditor> {
     _previewTimer?.cancel();
     final previousPreview = _preview;
     _preview = null;
-    _showPreview = false;
+    _paneMode = EditorPaneMode.edit;
+    _lastFindEditor = null;
+    _lastFindRevision = -1;
+    _findIndex = 0;
+    _findResult = NoteFindResult.empty;
     if (previousPreview != null) {
       unawaited(previousPreview.close().whenComplete(previousPreview.dispose).catchError((Object _) {}));
     }
@@ -311,12 +328,27 @@ class _NotebookEditorState extends State<NotebookEditor> {
     _previewRequestedRevision = editor.value.revision;
     _previewTimer?.cancel();
     _previewTimer = Timer(const Duration(milliseconds: 250), () {
-      if (_disposed || !identical(preview, _preview)) return;
-      unawaited(preview.request(_preferences()).catchError((Object error) {
-        _showError(error);
-        return false;
-      }));
+      if (_disposed || !identical(preview, _preview) || preview.retiring) return;
+      unawaited(_runPreviewRequest(preview));
     });
+  }
+
+  Future<void> _runPreviewRequest(PreviewSession preview) async {
+    try {
+      final rendered = await preview.request(_preferences());
+      if (!rendered && identical(preview, _preview) && !preview.retiring && !_showPreview) {
+        final captureError = preview.value.error;
+        if (captureError != null) {
+          _showError(captureError);
+          await _closePreview();
+        }
+      }
+    } on Object catch (error) {
+      _showError(error);
+      if (identical(preview, _preview) && !preview.retiring && !_showPreview) {
+        unawaited(_closePreview().catchError((Object _) {}));
+      }
+    }
   }
 
   static Future<String> _obtainPreviewRoot() async {
@@ -329,9 +361,24 @@ class _NotebookEditorState extends State<NotebookEditor> {
     return root;
   }
 
-  Future<void> _openPreview() async {
-    if (_preview != null || _boundEditor?.value.ready != true || _notebook.value.note?.editorType != CoreEditorType.markdown) return;
-    final editor = _boundEditor!;
+  Future<void> _openPreview({EditorPaneMode? targetMode}) async {
+    final editor = _boundEditor;
+    if (_disposed || editor == null || !editor.value.ready || _notebook.value.note?.editorType != CoreEditorType.markdown) return;
+    final desired = targetMode ??
+        (MediaQuery.sizeOf(context).width >= workspaceWideBreakpoint
+            ? EditorPaneMode.split
+            : EditorPaneMode.preview);
+    _requestedPreviewMode = desired == EditorPaneMode.edit ? EditorPaneMode.preview : desired;
+    if (_preview != null) {
+      if (_preview!.value.error != null && !_preview!.value.busy && !_showPreview) {
+        await _closePreview();
+      } else {
+        if (_showPreview && _paneMode != _requestedPreviewMode) {
+          setState(() => _paneMode = _requestedPreviewMode);
+        }
+        return;
+      }
+    }
     late final PreviewSession preview;
     preview = PreviewSession(
       platform: widget.surfaces,
@@ -350,7 +397,12 @@ class _NotebookEditorState extends State<NotebookEditor> {
       }),
       isCurrent: (snapshot) => !_disposed && identical(editor, _boundEditor) && snapshot.token == editor.generation,
       onPrepared: () {
-        if (!_disposed && identical(preview, _preview)) setState(() => _showPreview = true);
+        if (!_disposed && identical(preview, _preview) && !preview.retiring) {
+          if (_showFind && _requestedPreviewMode == EditorPaneMode.preview) {
+            return;
+          }
+          setState(() => _paneMode = _requestedPreviewMode);
+        }
       },
       onNavigate: _navigatePreview,
     );
@@ -359,18 +411,31 @@ class _NotebookEditorState extends State<NotebookEditor> {
     setState(() {});
     try {
       final rendered = await preview.request(_preferences());
+      if (!rendered && identical(preview, _preview) && !_showPreview) {
+        final captureError = preview.value.error;
+        if (captureError != null) {
+          _showError(captureError);
+          await _closePreview();
+        }
+        return;
+      }
       final fragment = _initialPreviewFragment;
       if (rendered && fragment != null && identical(preview, _preview) && preview.value.snapshot != null) {
         await widget.surfaces.fragment(preview.surfaceId, preview.value.snapshot!.renderId, fragment);
         _initialPreviewFragment = null;
       }
-    } on Object catch (error) { _showError(error); }
+    } on Object catch (error) {
+      _showError(error);
+      if (identical(preview, _preview) && !_showPreview) {
+        unawaited(_closePreview().catchError((Object _) {}));
+      }
+    }
   }
 
   Future<void> _closePreview() async {
     _previewTimer?.cancel();
     final preview = _preview;
-    if (!_disposed) setState(() => _showPreview = false);
+    if (!_disposed) setState(() => _paneMode = EditorPaneMode.edit);
     if (preview != null) {
       try {
         await preview.close();
@@ -387,10 +452,96 @@ class _NotebookEditorState extends State<NotebookEditor> {
   }
 
   Future<void> _refreshPreview() async {
-    try { await _closePreview(); await _openPreview(); }
+    final preserved = _paneMode == EditorPaneMode.edit ? _requestedPreviewMode : _paneMode;
+    try { await _closePreview(); await _openPreview(targetMode: preserved); }
     on Object catch (error) { _showError(error); }
   }
 
+  void _setPaneMode(EditorPaneMode mode) {
+    if (mode == EditorPaneMode.edit) {
+      unawaited(_closePreview());
+    } else if (_preview != null && _showPreview) {
+      if (mode == EditorPaneMode.preview && _showFind) {
+        _closeFind();
+      }
+      _requestedPreviewMode = mode;
+      setState(() => _paneMode = mode);
+    } else {
+      if (mode == EditorPaneMode.preview && _showFind) {
+        _closeFind();
+      }
+      unawaited(_openPreview(targetMode: mode));
+    }
+  }
+
+  NoteFindResult _syncFindMatches(EditorSession? session) {
+    final editor = session?.value;
+    final query = _findController.text;
+    final revision = editor?.revision ?? -1;
+    if (!identical(session, _lastFindEditor) ||
+        query != _lastFindQuery ||
+        _findCaseSensitive != _lastFindCaseSensitive ||
+        revision != _lastFindRevision) {
+      _lastFindEditor = session;
+      _lastFindQuery = query;
+      _lastFindCaseSensitive = _findCaseSensitive;
+      _lastFindRevision = revision;
+      _findResult = editor == null
+          ? NoteFindResult.empty
+          : findNoteMatches(
+              editor.text,
+              query,
+              caseSensitive: _findCaseSensitive,
+            );
+      if (_findResult.matches.isEmpty) {
+        _findIndex = 0;
+      } else if (_findIndex >= _findResult.matches.length) {
+        _findIndex = 0;
+      }
+    }
+    return _findResult;
+  }
+
+  void _openFind() {
+    if (!_sourceVisible || _paneMode == EditorPaneMode.preview || (_preview != null && !_showPreview)) {
+      unawaited(_closePreview());
+    }
+    setState(() => _showFind = true);
+    _findFocusNode.requestFocus();
+  }
+
+  void _closeFind() {
+    setState(() {
+      _showFind = false;
+      _findController.clear();
+      _findIndex = 0;
+      _lastFindQuery = '';
+      _findResult = NoteFindResult.empty;
+    });
+  }
+
+  void _navigateFind(int delta) {
+    final editor = _boundEditor;
+    if (editor == null) return;
+    if (!_sourceVisible) {
+      unawaited(_closePreview());
+    }
+    final result = _syncFindMatches(editor);
+    if (result.matches.isEmpty) {
+      setState(() {});
+      return;
+    }
+    final count = result.matches.length;
+    final next = ((_findIndex + delta) % count + count) % count;
+    final match = result.matches[next];
+    final message = editor.selectRange(match.start, match.end);
+    if (message == null) {
+      setState(() {});
+      return;
+    }
+    setState(() => _findIndex = next);
+    _send(message);
+  }
   Future<void> _navigatePreview(CorePreviewSnapshot snapshot, CorePreviewNavigation target) async {
     final preview = _preview;
     if (preview == null || !preview.isCurrent(snapshot)) return;
@@ -511,6 +662,8 @@ class _NotebookEditorState extends State<NotebookEditor> {
     _disposed = true;
     _webEpoch++;
     _previewTimer?.cancel();
+    _findController.dispose();
+    _findFocusNode.dispose();
     _notebook.unbindTransport(_transport);
     _boundEditor?.removeListener(_sourceChanged);
     _notebook.removeListener(_notebookChanged);
@@ -535,7 +688,7 @@ class _NotebookEditorState extends State<NotebookEditor> {
           state.durabilityError == null && state.error == null && editor.locallySaved;
       return PopScope<Object?>(
         canPop: false,
-        onPopInvokedWithResult: (didPop, result) { if (!didPop && !state.restartRequired) unawaited(_showPreview ? _closePreview() : _requestExit()); },
+        onPopInvokedWithResult: (didPop, result) { if (!didPop && !state.restartRequired) { if (_showFind) { _closeFind(); } else { unawaited(_showPreview ? _closePreview() : _requestExit()); } } },
         child: Scaffold(
           resizeToAvoidBottomInset: true,
           appBar: AppBar(
@@ -554,6 +707,10 @@ class _NotebookEditorState extends State<NotebookEditor> {
                 icon: const Icon(Icons.more_vert),
                 onSelected: (value) {
                   switch (value) {
+                    case 'find':
+                      if (!state.restartRequired && state.editor != null) {
+                        _openFind();
+                      }
                     case 'sync':
                       if (!state.restartRequired) {
                         unawaited(showNotebookSyncPanel(context, widget.workspace.synchronization));
@@ -573,6 +730,11 @@ class _NotebookEditorState extends State<NotebookEditor> {
                   }
                 },
                 itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'find',
+                    enabled: !state.restartRequired && state.editor != null,
+                    child: Text(AppStrings.of(context).text('Find in note')),
+                  ),
                   PopupMenuItem<String>(
                     value: 'sync',
                     enabled: !state.restartRequired,
@@ -599,12 +761,14 @@ class _NotebookEditorState extends State<NotebookEditor> {
               builder: (context, constraints) {
                 final strings = AppStrings.of(context);
                 final tokens = VNoteSemanticColors.of(context);
-                final formatEnabled =
-                    enabled &&
-                    markdown &&
-                    (!_showPreview || constraints.maxWidth >= 1000);
-                final undoRedoEnabled =
-                    enabled && (!_showPreview || constraints.maxWidth >= 1000);
+                final wideEditor = constraints.maxWidth >= workspaceWideBreakpoint;
+                final sourceVisible =
+                    _paneMode == EditorPaneMode.edit ||
+                    (_paneMode == EditorPaneMode.split && wideEditor);
+                _sourceVisible = sourceVisible;
+                final formatEnabled = enabled && markdown && sourceVisible;
+                final undoRedoEnabled = enabled && sourceVisible;
+                final findResult = _showFind ? _syncFindMatches(state.editor) : NoteFindResult.empty;
                 final durabilityColor = editor == null
                     ? tokens.mutedForeground
                     : error != null
@@ -735,23 +899,46 @@ class _NotebookEditorState extends State<NotebookEditor> {
                                       ),
                                 ),
                                 if (markdown || _preview != null)
-                                  OutlinedButton.icon(
-                                    onPressed: _preview != null
-                                        ? _closePreview
-                                        : enabled && markdown
-                                        ? _openPreview
-                                        : null,
-                                    icon: Icon(
-                                      _preview != null
-                                          ? Icons.code
-                                          : Icons.visibility_outlined,
+                                  if (wideEditor)
+                                    SegmentedButton<EditorPaneMode>(
+                                      showSelectedIcon: false,
+                                      segments: [
+                                        ButtonSegment(
+                                          value: EditorPaneMode.edit,
+                                          label: Text(strings.text('Edit')),
+                                        ),
+                                        ButtonSegment(
+                                          value: EditorPaneMode.split,
+                                          label: Text(strings.text('Split')),
+                                        ),
+                                        ButtonSegment(
+                                          value: EditorPaneMode.preview,
+                                          label: Text(strings.text('Preview')),
+                                        ),
+                                      ],
+                                      selected: {_paneMode},
+                                      onSelectionChanged: enabled || _preview != null
+                                          ? (selection) => _setPaneMode(selection.first)
+                                          : null,
+                                    )
+                                  else
+                                    OutlinedButton.icon(
+                                      onPressed: _preview != null
+                                          ? _closePreview
+                                          : enabled && markdown
+                                          ? () => _setPaneMode(EditorPaneMode.preview)
+                                          : null,
+                                      icon: Icon(
+                                        _preview != null
+                                            ? Icons.code
+                                            : Icons.visibility_outlined,
+                                      ),
+                                      label: Text(
+                                        _preview != null
+                                            ? strings.text('Source')
+                                            : strings.text('Preview'),
+                                      ),
                                     ),
-                                    label: Text(
-                                      _preview != null
-                                          ? strings.text('Source')
-                                          : strings.text('Preview'),
-                                    ),
-                                  ),
                                 if (!state.restartRequired)
                                   TextButton(
                                     onPressed:
@@ -763,6 +950,106 @@ class _NotebookEditorState extends State<NotebookEditor> {
                                   ),
                               ],
                             ),
+                            if (_showFind) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.card,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: tokens.controlBorder,
+                                    width: tokens.borderWidth,
+                                  ),
+                                ),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    SizedBox(
+                                      width: (constraints.maxWidth - 48)
+                                          .clamp(160.0, 280.0),
+                                      child: TextField(
+                                        controller: _findController,
+                                        focusNode: _findFocusNode,
+                                        textInputAction: TextInputAction.search,
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          labelText: strings.text('Find in note'),
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 10,
+                                              ),
+                                        ),
+                                        onChanged: (_) {
+                                          _findIndex = 0;
+                                          _navigateFind(0);
+                                        },
+                                        onSubmitted: (_) => _navigateFind(1),
+                                      ),
+                                    ),
+                                    FilterChip(
+                                      label: const Text('Aa'),
+                                      tooltip: strings.text('Case sensitive'),
+                                      selected: _findCaseSensitive,
+                                      onSelected: (selected) {
+                                        setState(() {
+                                          _findCaseSensitive = selected;
+                                          _findIndex = 0;
+                                        });
+                                        _navigateFind(0);
+                                      },
+                                    ),
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        findResult.matches.isEmpty
+                                            ? '0/0'
+                                            : findResult.truncated
+                                            ? '${_findIndex + 1}/${findResult.matches.length} (${findResult.totalCount})'
+                                            : '${_findIndex + 1}/${findResult.totalCount}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: strings.text('Previous match'),
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_up,
+                                      ),
+                                      onPressed: findResult.matches.isNotEmpty
+                                          ? () => _navigateFind(-1)
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      tooltip: strings.text('Next match'),
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down,
+                                      ),
+                                      onPressed: findResult.matches.isNotEmpty
+                                          ? () => _navigateFind(1)
+                                          : null,
+                                    ),
+                                    IconButton(
+                                      tooltip: strings.text('Close'),
+                                      icon: const Icon(Icons.close),
+                                      onPressed: _closeFind,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             if (!state.restartRequired) ...[
                               const SizedBox(height: 4),
                               Text(
@@ -891,6 +1178,7 @@ class _NotebookEditorState extends State<NotebookEditor> {
                           Positioned.fill(
                             child: AdaptiveEditorPanes(
                               showPreview: _showPreview,
+                              paneMode: _paneMode,
                               source: _webView == null
                                   ? Center(
                                       child: SingleChildScrollView(
@@ -944,7 +1232,8 @@ class _NotebookEditorState extends State<NotebookEditor> {
                           ),
                           if (_preview != null &&
                               !_showPreview &&
-                              !_preview!.retiring)
+                              !_preview!.retiring &&
+                              _preview!.value.busy)
                             Align(
                               alignment: Alignment.bottomCenter,
                               child: LinearProgressIndicator(

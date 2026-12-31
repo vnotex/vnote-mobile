@@ -1863,5 +1863,10 @@
   "m_ux_more_options": "More options",
   "m_ux_settings_and_legal": "Settings and legal",
   "m_ux_close": "Close",
-  "m_ux_export_draft_warning": "Private drafts exist for this notebook. Cancel to restore or save them first, or continue to export only saved disk content."
+  "m_ux_export_draft_warning": "Private drafts exist for this notebook. Cancel to restore or save them first, or continue to export only saved disk content.",
+  "m_ux_find_in_note": "Find in note",
+  "m_ux_previous_match": "Previous match",
+  "m_ux_next_match": "Next match",
+  "m_ux_edit": "Edit",
+  "m_ux_split": "Split"
 }

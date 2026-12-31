@@ -1428,5 +1428,75 @@ void main() {
       expect(session.value.text, 'base');
       expect(session.value.ready, isFalse);
     });
+
+    test('findNoteMatches preserves UTF-16 offsets, filters surrogate/CRLF splits, and reports truncation explicitly', () {
+      const source = 'Hello 😀\r\nhello HELLO\r\n';
+      final insensitive = findNoteMatches(source, 'hello', caseSensitive: false);
+      expect(insensitive.truncated, isFalse);
+      expect(insensitive.totalCount, 3);
+      expect(insensitive.matches.map((m) => source.substring(m.start, m.end)), ['Hello', 'hello', 'HELLO']);
+
+      final sensitive = findNoteMatches(source, 'hello', caseSensitive: true);
+      expect(sensitive.totalCount, 1);
+      expect(sensitive.matches.single.start, 10);
+      expect(sensitive.matches.single.end, 15);
+
+      // Truncation is never silent: totalCount still reflects full match count.
+      final capped = findNoteMatches('a a a a a', 'a', maxRetained: 2);
+      expect(capped.truncated, isTrue);
+      expect(capped.matches.length, 2);
+      expect(capped.totalCount, 5);
+
+      // Invalid surrogate / CRLF split matches are filtered out.
+      final crlfSplit = findNoteMatches('a\r\nb', '\n', caseSensitive: true);
+      expect(crlfSplit.matches, isEmpty);
+    });
+
+    test('selectRange validates boundaries and refuses while composing, pending, quiesced, or faulted', () async {
+      final session = sessionWith('Hello 😀\r\nworld');
+      expect(session.selectRange(0, 5), isNull); // Not ready yet
+      open(session);
+
+      final ok = session.selectRange(0, 5);
+      expect(ok, isNotNull);
+      expect(ok!['type'], 'selection');
+      expect(ok['anchor'], 0);
+      expect(ok['head'], 5);
+      expect(session.value.anchor, 0);
+      expect(session.value.head, 5);
+
+      // Rejects splitting surrogate pair (index 7 is inside 😀 at 6..8) and CRLF (index 9 is inside \r\n at 8..10)
+      expect(session.selectRange(7, 8), isNull);
+      expect(session.selectRange(9, 10), isNull);
+      expect(session.value.anchor, 0);
+      expect(session.value.head, 5);
+
+      // Rejects while composing
+      deliver(session, message('activity', 0, 'editor-1', {'sequence': 1, 'pending': false, 'composing': true}));
+      expect(session.selectRange(10, 15), isNull);
+      expect(session.value.anchor, 0);
+
+      // Rejects while pending
+      deliver(session, message('activity', 0, 'editor-2', {'sequence': 2, 'pending': true, 'composing': false}));
+      expect(session.selectRange(10, 15), isNull);
+
+      // Succeeds again once idle ('world' is at UTF-16 indices 10..15)
+      deliver(session, message('activity', 0, 'editor-3', {'sequence': 3, 'pending': false, 'composing': false}));
+      expect(session.selectRange(10, 15), isNotNull);
+      expect(session.value.anchor, 10);
+      expect(session.value.head, 15);
+
+      // Rejects while quiesced
+      final sent = <Map<String, Object?>>[];
+      final quiescing = session.quiesce(sent.add);
+      deliver(session, message('close', 0, sent.last['requestId']! as String, {'mode': 'quiesced', 'anchor': 10, 'head': 15}));
+      await quiescing;
+      expect(session.selectRange(0, 5), isNull);
+      expect(session.value.anchor, 10);
+
+      // Rejects when faulted
+      session.reportTransportError('Faulted');
+      expect(session.selectRange(0, 5), isNull);
+    });
   });
 }

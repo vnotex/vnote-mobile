@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 import { ChangeSet, Compartment, EditorSelection, EditorState, Text, Transaction } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+import { drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
@@ -405,7 +405,7 @@ function createState(source: string, selection: Selection, language: 'markdown' 
       undoHistory.of(history({ minDepth: LIMITS.historyGroups })),
       presentation.of(editorPresentation(locale, language)),
       language === 'markdown' ? markdown({ addKeymap: false }) : [],
-      syntaxHighlighting(defaultHighlightStyle), lineNumbers(), EditorView.lineWrapping,
+      drawSelection(), syntaxHighlighting(defaultHighlightStyle), lineNumbers(), EditorView.lineWrapping,
       EditorState.transactionExtender.of(transaction => !transaction.docChanged || composing
         ? { annotations: Transaction.addToHistory.of(false) } : null),
       EditorState.transactionFilter.of(transaction => {
@@ -551,7 +551,7 @@ function handle(message: HostMessage): void {
       validateSession(message, documentId!, generation, revision, true);
       validateSelection(view.state.doc, message);
       suppressSelection = true;
-      try { view.dispatch({ selection: { anchor: message.anchor, head: message.head } }); }
+      try { view.dispatch({ selection: { anchor: message.anchor, head: message.head }, scrollIntoView: true }); }
       finally { suppressSelection = false; }
       break;
     case 'insert':

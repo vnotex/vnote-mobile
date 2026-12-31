@@ -1863,5 +1863,10 @@
   "m_ux_more_options": "更多选项",
   "m_ux_settings_and_legal": "设置与法律声明",
   "m_ux_close": "关闭",
-  "m_ux_export_draft_warning": "此笔记本存在私有草稿。请先取消以恢复或保存草稿，或继续仅导出已保存到磁盘的内容。"
+  "m_ux_export_draft_warning": "此笔记本存在私有草稿。请先取消以恢复或保存草稿，或继续仅导出已保存到磁盘的内容。",
+  "m_ux_find_in_note": "在笔记中查找",
+  "m_ux_previous_match": "上一个匹配项",
+  "m_ux_next_match": "下一个匹配项",
+  "m_ux_edit": "编辑",
+  "m_ux_split": "分屏"
 }

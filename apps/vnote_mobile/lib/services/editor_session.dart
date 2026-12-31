@@ -123,6 +123,19 @@ class EditorSession extends ValueNotifier<EditorSessionState> {
     return _canControl ? _request('command', {'command': command}) : null;
   }
 
+  /// Selects a validated UTF-16 range in the active editor without mutating source.
+  /// Refuses while composing, pending, quiesced, or running another source operation.
+  Map<String, Object?>? selectRange(int anchor, int head) {
+    if (!_canControl || value.composing || value.pending || value.quiesced || _operation != null) {
+      return null;
+    }
+    if (!_validUtf16Boundary(value.text, anchor) || !_validUtf16Boundary(value.text, head)) {
+      return null;
+    }
+    value = value._with(anchor: anchor, head: head);
+    return _request('selection', {'anchor': anchor, 'head': head});
+  }
+
   Map<String, Object?>? preferences({required bool dark, required String locale, bool highContrast = false,
     double fontScale = 1, bool reducedMotion = false}) {
     if (!fontScale.isFinite || fontScale < 0.5 || fontScale > 3) throw ArgumentError.value(fontScale, 'fontScale');
@@ -731,6 +744,83 @@ class EditorSession extends ValueNotifier<EditorSessionState> {
   static void _require(bool condition, String message) {
     if (!condition) throw FormatException(message);
   }
+}
+
+/// Result of searching within an active note's UTF-16 source.
+@immutable
+class NoteFindResult {
+  const NoteFindResult({
+    required this.matches,
+    required this.totalCount,
+    required this.truncated,
+  });
+
+  final List<({int start, int end})> matches;
+  final int totalCount;
+  final bool truncated;
+
+  static const empty = NoteFindResult(
+    matches: [],
+    totalCount: 0,
+    truncated: false,
+  );
+}
+
+bool _validUtf16Boundary(String text, int at) {
+  if (at < 0 || at > text.length) return false;
+  if (at == 0 || at == text.length) return true;
+  final prev = text.codeUnitAt(at - 1);
+  final next = text.codeUnitAt(at);
+  if (prev == 0x0d && next == 0x0a) return false;
+  if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    return false;
+  }
+  return true;
+}
+
+/// Finds non-overlapping UTF-16 match ranges in [text] for [query].
+/// Preserves original UTF-16 offsets and filters invalid surrogate/CRLF boundaries.
+/// If total matches exceed [maxRetained], [NoteFindResult.truncated] is true and
+/// [NoteFindResult.totalCount] still reports the exact match count (never silent).
+NoteFindResult findNoteMatches(
+  String text,
+  String query, {
+  bool caseSensitive = false,
+  int maxRetained = 5000,
+}) {
+  if (query.isEmpty || text.isEmpty) return NoteFindResult.empty;
+  final matches = <({int start, int end})>[];
+  var totalCount = 0;
+  if (caseSensitive) {
+    var offset = 0;
+    while (offset <= text.length - query.length) {
+      final index = text.indexOf(query, offset);
+      if (index < 0) break;
+      final end = index + query.length;
+      if (_validUtf16Boundary(text, index) && _validUtf16Boundary(text, end)) {
+        totalCount++;
+        if (matches.length < maxRetained) {
+          matches.add((start: index, end: end));
+        }
+      }
+      offset = end > index ? end : index + 1;
+    }
+  } else {
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    for (final m in pattern.allMatches(text)) {
+      if (_validUtf16Boundary(text, m.start) && _validUtf16Boundary(text, m.end)) {
+        totalCount++;
+        if (matches.length < maxRetained) {
+          matches.add((start: m.start, end: m.end));
+        }
+      }
+    }
+  }
+  return NoteFindResult(
+    matches: List.unmodifiable(matches),
+    totalCount: totalCount,
+    truncated: totalCount > matches.length,
+  );
 }
 
 class _PendingSourceOperation {
