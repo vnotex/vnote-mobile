@@ -706,7 +706,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('Import files'));
+      await tester.tap(find.byTooltip('More options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Import files folder'));
       await tester.pumpAndSettle();
@@ -718,7 +718,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
       final directory = harness.workspace.value.directory!;
-      await tester.tap(find.text('Import files'));
+      await tester.tap(find.byTooltip('More options'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Import file'));
       await tester.pumpAndSettle();
@@ -786,7 +786,20 @@ void main() {
       await tester.tap(find.text('Import notebook'));
       await tester.pumpAndSettle();
       expect(library.committedImports, isEmpty);
-      await tester.tap(find.byTooltip('Import notebook'));
+      await tester.tap(find.byTooltip('Add notebook'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ListTile>(
+              find.ancestor(
+                of: find.text('Import notebook'),
+                matching: find.byType(ListTile),
+              ),
+            )
+            .enabled,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
       expect(find.text('Import ZIP'), findsNothing);
       await tester.tap(find.text('Validate and import'));
@@ -1341,6 +1354,8 @@ void main() {
       expect(appearance?.themeMode, ThemeMode.dark);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Add notebook'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('New notebook'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '   ');
@@ -1352,12 +1367,16 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
       expect(library.createdNames, isEmpty);
+      await tester.tap(find.byTooltip('Add notebook'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('New notebook'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), 'Research 😀');
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
       expect(library.createdNames, ['Research 😀']);
+      await tester.tap(find.byTooltip('Add notebook'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('New notebook'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cancel'));
@@ -1463,6 +1482,16 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.byType(AlertDialog), findsNothing);
+      // Open Note Action Sheet during restartRequired: unsafe actions must remain absent.
+      await tester.tap(find.byTooltip(strings.text('More options')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      for (final action in ['Find in note', 'Attachments and images', 'Reopen', 'WebDAV synchronization']) {
+        expect(find.text(strings.text(action)), findsNothing);
+      }
+      await tester.tap(find.byTooltip(strings.text('Close')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(NotebookEditor), findsOneWidget);
       // Presentation errors may coexist, but may not hide the required action.
       session.value = NotebookSessionState(editor: editor, note: session.value.note,
@@ -2711,7 +2740,7 @@ void main() {
       expect(find.text('Missing content'), findsOneWidget);
       expect(find.text('Encrypted'), findsOneWidget);
       expect(find.text('hidden-missing-id'), findsNothing);
-      await tester.tap(find.text('New note'));
+      await tester.tap(find.byTooltip('New note'));
       await tester.pumpAndSettle(
         const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate,

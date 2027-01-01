@@ -8,12 +8,13 @@ import 'package:vnote_mobile/features/about/settings_sheet.dart';
 import 'package:vnote_mobile/l10n/locale_settings.dart';
 
 void main() {
-  test('buildVNoteTheme exposes all four semantic palettes, selected segmented colors, and HC border widths', () {
+  test('buildVNoteTheme exposes all five semantic palettes (including warmPaper), selected segmented colors, and HC border widths', () {
     final light = buildVNoteTheme(Brightness.light);
+    final warmPaper = buildVNoteTheme(Brightness.light, warmPaper: true);
     final dark = buildVNoteTheme(Brightness.dark);
     final hcLight = buildVNoteTheme(Brightness.light, highContrast: true);
     final hcDark = buildVNoteTheme(Brightness.dark, highContrast: true);
-
+    expect(warmPaper.extension<VNoteSemanticColors>()!.canvas, const Color(0xFFFBF8F3));
     expect(light.extension<VNoteSemanticColors>()!.controlBorder, const Color(0xFF77869B));
     expect(light.extension<VNoteSemanticColors>()!.borderWidth, 1.0);
     expect(dark.extension<VNoteSemanticColors>()!.controlBorder, const Color(0xFF718198));

@@ -239,6 +239,121 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
       state.shareState.error != null ||
       state.shareState.message != null;
 
+
+  Future<void> _showAddNotebookSheet(NotebookLibrary library) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: AnimationStyle(
+        duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 250),
+        reverseDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 180),
+      ),
+      builder: (sheetContext) => ValueListenableBuilder<NotebookLibraryState>(
+        valueListenable: library,
+        builder: (context, liveState, _) {
+          final strings = AppStrings.of(context);
+          final liveIdle = !liveState.busy && !liveState.closed && liveState.workspace == null;
+          final liveAvailable = liveIdle && !liveState.stale;
+          final canTransfer = liveAvailable && !liveState.transferReserved;
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings.text('Add notebook'),
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: strings.text('Close'),
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.add),
+                    title: Text(strings.text('New notebook')),
+                    subtitle: Text(strings.text('Create a local managed notebook.')),
+                    enabled: liveAvailable,
+                    onTap: liveAvailable
+                        ? () {
+                            Navigator.pop(sheetContext);
+                            _create(library, liveState);
+                          }
+                        : null,
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.cloud_download_outlined),
+                    title: Text(strings.text('Connect WebDAV')),
+                    subtitle: Text(strings.text('Clone an existing WebDAV notebook.')),
+                    enabled: canTransfer,
+                    onTap: canTransfer
+                        ? () {
+                            Navigator.pop(sheetContext);
+                            _connect(library, liveState);
+                          }
+                        : null,
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.file_download_outlined),
+                    title: Text(strings.text('Import notebook')),
+                    subtitle: Text(strings.text('Import a notebook backup ZIP or folder.')),
+                    enabled: canTransfer,
+                    onTap: canTransfer
+                        ? () async {
+                            final kind = await showModalBottomSheet<DocumentImportKind>(
+                              context: sheetContext,
+                              useSafeArea: true,
+                              builder: (kindContext) => SafeArea(
+                                top: false,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ListTile(
+                                      leading: const Icon(Icons.folder_zip_outlined),
+                                      title: Text(strings.text('Import ZIP')),
+                                      onTap: () => Navigator.pop(kindContext, DocumentImportKind.zip),
+                                    ),
+                                    ListTile(
+                                      leading: const Icon(Icons.folder_outlined),
+                                      title: Text(strings.text('Import folder')),
+                                      onTap: () => Navigator.pop(kindContext, DocumentImportKind.folder),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (kind != null && sheetContext.mounted) {
+                              Navigator.pop(sheetContext);
+                              if (_isCurrent(library, liveState)) {
+                                await library.prepareImport(kind);
+                              }
+                            }
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
   Widget _notebookCard(
     BuildContext context,
     NotebookLibrary library,
@@ -326,8 +441,7 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
       final library = widget.library;
       final idle = !state.busy && !state.closed && state.workspace == null;
       final available = idle && !state.stale;
-      final messages = <String>[
-        AppStrings.of(context).text('Local notebooks need your own exported copies. OS backup exclusion is requested, not guaranteed; app removal or device loss may remove local data.'),
+      final statusMessages = <String>[
         if (state.error != null) state.error!,
         if (state.closed) AppStrings.of(context).text('The notebook library is closed.'),
         if (state.stale && !state.closed && !state.busy)
@@ -371,6 +485,14 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
             const SizedBox(width: 4),
           ],
         ),
+        floatingActionButton: available
+            ? FloatingActionButton.extended(
+                tooltip: strings.text('Add notebook'),
+                onPressed: () => _showAddNotebookSheet(library),
+                icon: const Icon(Icons.add),
+                label: Text(strings.text('Add notebook')),
+              )
+            : null,
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) => Column(
@@ -379,51 +501,9 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
                 if (state.busy) const LinearProgressIndicator(),
                 Expanded(
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
                     children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: available
-                                ? () => _create(library, state)
-                                : null,
-                            icon: const Icon(Icons.add),
-                            label: Text(strings.text('New notebook')),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: available && !state.transferReserved
-                                ? () => _connect(library, state)
-                                : null,
-                            icon: const Icon(Icons.cloud_download_outlined),
-                            label: Text(strings.text('Connect WebDAV')),
-                          ),
-                          PopupMenuButton<DocumentImportKind>(
-                            tooltip: strings.text('Import notebook'),
-                            icon: const Icon(Icons.file_download_outlined),
-                            enabled: available && !state.transferReserved,
-                            onSelected: (kind) async {
-                              if (_isCurrent(library, state)) {
-                                await library.prepareImport(kind);
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                value: DocumentImportKind.zip,
-                                child: Text(strings.text('Import ZIP')),
-                              ),
-                              PopupMenuItem(
-                                value: DocumentImportKind.folder,
-                                child: Text(strings.text('Import folder')),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      if (messages.isNotEmpty) ...[
+                      if (statusMessages.isNotEmpty) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
@@ -439,7 +519,7 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
                             ),
                           ),
                           child: SelectableText(
-                            messages.map(strings.message).join('\n'),
+                            statusMessages.map(strings.message).join('\n'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -562,6 +642,17 @@ class _NotebookLibraryScreenState extends State<NotebookLibraryScreen> {
                           ),
                           const SizedBox(height: 12),
                         ],
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Text(
+                          strings.text(
+                            'Local notebooks need your own exported copies. OS backup exclusion is requested, not guaranteed; app removal or device loss may remove local data.',
+                          ),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: tokens.mutedForeground,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

@@ -84,7 +84,7 @@ class _VNoteAppState extends State<VNoteApp> with WidgetsBindingObserver {
       localeResolutionCallback: (locale, supported) =>
           locale?.languageCode == 'zh' ? const Locale('zh', 'CN') : const Locale('en'),
       debugShowCheckedModeBanner: false,
-      theme: buildVNoteTheme(Brightness.light, highContrast: _appearance.highContrast),
+      theme: buildVNoteTheme(Brightness.light, highContrast: _appearance.highContrast, warmPaper: _appearance.warmPaper),
       darkTheme: buildVNoteTheme(Brightness.dark, highContrast: _appearance.highContrast),
       highContrastTheme: buildVNoteTheme(Brightness.light, highContrast: true),
       highContrastDarkTheme: buildVNoteTheme(Brightness.dark, highContrast: true),

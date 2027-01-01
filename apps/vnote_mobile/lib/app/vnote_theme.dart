@@ -38,6 +38,24 @@ class VNoteSemanticColors extends ThemeExtension<VNoteSemanticColors> {
   final Color onDestructive;
   final double borderWidth;
 
+  static const warmPaper = VNoteSemanticColors(
+    canvas: Color(0xFFFBF8F3),
+    card: Color(0xFFFFFDF9),
+    muted: Color(0xFFF2ECE1),
+    mutedForeground: Color(0xFF575046),
+    border: Color(0xFFE5DDD0),
+    controlBorder: Color(0xFF7D7466),
+    accent: Color(0xFF1D4ED8),
+    onAccent: Color(0xFFFFFFFF),
+    success: Color(0xFF047857),
+    onSuccess: Color(0xFFFFFFFF),
+    warning: Color(0xFFB45309),
+    onWarning: Color(0xFFFFFFFF),
+    destructive: Color(0xFFDC2626),
+    onDestructive: Color(0xFFFFFFFF),
+    borderWidth: 1.0,
+  );
+
   static const light = VNoteSemanticColors(
     canvas: Color(0xFFF8FAFC),
     card: Color(0xFFFFFFFF),
@@ -180,10 +198,12 @@ class VNoteAppearance {
   const VNoteAppearance({
     this.themeMode = ThemeMode.system,
     this.highContrast = false,
+    this.warmPaper = false,
   });
 
   final ThemeMode themeMode;
   final bool highContrast;
+  final bool warmPaper;
 
   bool isDark(BuildContext context) => switch (themeMode) {
     ThemeMode.dark => true,
@@ -194,29 +214,39 @@ class VNoteAppearance {
   bool isHighContrast(BuildContext context) =>
       highContrast || MediaQuery.highContrastOf(context);
 
-  VNoteAppearance copyWith({ThemeMode? themeMode, bool? highContrast}) =>
-      VNoteAppearance(
-        themeMode: themeMode ?? this.themeMode,
-        highContrast: highContrast ?? this.highContrast,
-      );
+  VNoteAppearance copyWith({
+    ThemeMode? themeMode,
+    bool? highContrast,
+    bool? warmPaper,
+  }) => VNoteAppearance(
+    themeMode: themeMode ?? this.themeMode,
+    highContrast: highContrast ?? this.highContrast,
+    warmPaper: warmPaper ?? this.warmPaper,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is VNoteAppearance &&
       other.themeMode == themeMode &&
-      other.highContrast == highContrast;
+      other.highContrast == highContrast &&
+      other.warmPaper == warmPaper;
 
   @override
-  int get hashCode => Object.hash(themeMode, highContrast);
+  int get hashCode => Object.hash(themeMode, highContrast, warmPaper);
 }
 
-ThemeData buildVNoteTheme(Brightness brightness, {bool highContrast = false}) {
+ThemeData buildVNoteTheme(
+  Brightness brightness, {
+  bool highContrast = false,
+  bool warmPaper = false,
+}) {
   final isDark = brightness == Brightness.dark;
-  final tokens = switch ((isDark, highContrast)) {
-    (false, false) => VNoteSemanticColors.light,
-    (true, false) => VNoteSemanticColors.dark,
-    (false, true) => VNoteSemanticColors.highContrastLight,
-    (true, true) => VNoteSemanticColors.highContrastDark,
+  final tokens = switch ((isDark, highContrast, warmPaper)) {
+    (false, false, true) => VNoteSemanticColors.warmPaper,
+    (false, false, false) => VNoteSemanticColors.light,
+    (true, false, _) => VNoteSemanticColors.dark,
+    (false, true, _) => VNoteSemanticColors.highContrastLight,
+    (true, true, _) => VNoteSemanticColors.highContrastDark,
   };
   final onCanvas = isDark
       ? (highContrast ? const Color(0xFFFFFFFF) : const Color(0xFFF8FAFC))

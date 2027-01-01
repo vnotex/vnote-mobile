@@ -135,6 +135,19 @@ class _VNoteSettingsSheetState extends State<_VNoteSettingsSheet> {
                       _appearance.copyWith(highContrast: value),
                     ),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(strings.text('Warm paper')),
+              subtitle: Text(
+                strings.text('Softer paper-toned light app surfaces for calm browsing.'),
+              ),
+              value: _appearance.warmPaper,
+              onChanged: widget.onAppearanceChanged == null
+                  ? null
+                  : (value) => _update(
+                      _appearance.copyWith(warmPaper: value),
+                    ),
+            ),
             if (localeSettings != null) ...[
               const Divider(height: 24),
               AnimatedBuilder(

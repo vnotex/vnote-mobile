@@ -1868,5 +1868,15 @@
   "m_ux_previous_match": "Previous match",
   "m_ux_next_match": "Next match",
   "m_ux_edit": "Edit",
-  "m_ux_split": "Split"
+  "m_ux_split": "Split",
+  "m_ux_warm_paper": "Warm paper",
+  "m_ux_warm_paper_desc": "Softer paper-toned light app surfaces for calm browsing.",
+  "m_ux_add_notebook": "Add notebook",
+  "m_ux_create_local_desc": "Create a local managed notebook.",
+  "m_ux_connect_webdav_desc": "Clone an existing WebDAV notebook.",
+  "m_ux_import_notebook_desc": "Import a notebook backup ZIP or folder.",
+  "m_ux_files": "Files",
+  "m_ux_search": "Search",
+  "m_ux_sync": "Sync",
+  "m_ux_inbox": "Inbox"
 }

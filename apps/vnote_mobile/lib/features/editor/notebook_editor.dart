@@ -657,6 +657,273 @@ class _NotebookEditorState extends State<NotebookEditor> {
     if (!_disposed && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AppStrings.of(context).message(_describe(error)))));
   }
 
+  String _durabilityText(
+    BuildContext context,
+    NotebookSessionState state,
+    EditorSessionState? editor,
+    bool saved,
+  ) {
+    final strings = AppStrings.of(context);
+    if (editor == null) return strings.text('Opening selected note…');
+    return strings.text(
+      '{value} · Received {receivedRevision} · Draft {draftRevision} · Saved {value4}',
+      {
+        'value': (saved
+                ? strings.text('Saved locally')
+                : strings.text('Unwritten changes'))
+            .toString(),
+        'receivedRevision': state.receivedRevision.toString(),
+        'draftRevision': state.draftRevision.toString(),
+        'value4': (state.onDiskRevision ?? strings.text('none')).toString(),
+      },
+    );
+  }
+
+  Future<void> _showNoteActionsSheet() {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      sheetAnimationStyle: AnimationStyle(
+        duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 250),
+        reverseDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 180),
+      ),
+      builder: (sheetContext) => ValueListenableBuilder<NotebookSessionState>(
+        valueListenable: _notebook,
+        builder: (context, state, _) {
+          final strings = AppStrings.of(context);
+          final tokens = VNoteSemanticColors.of(context);
+          final editor = state.editor?.value;
+          final error = state.restartRequired
+              ? NotebookSession.ownerRestartRequiredMessage
+              : state.syncError ?? state.durabilityError ?? state.error ?? editor?.error;
+          final saved = editor != null &&
+              !state.dirty &&
+              !state.recoveryRequired &&
+              state.durabilityError == null &&
+              state.error == null &&
+              editor.locallySaved;
+          final statusColor = editor == null
+              ? tokens.mutedForeground
+              : error != null
+              ? tokens.destructive
+              : saved
+              ? tokens.success
+              : state.writing
+              ? tokens.accent
+              : tokens.warning;
+          final lineEndingText = state.note != null && state.note!.lineEnding != 0
+              ? strings.text(
+                  'Edited writes use {value} line endings; opening preserves exact source.',
+                  {
+                    'value': (switch (state.note!.lineEnding) {
+                      1 => 'LF',
+                      2 => 'CRLF',
+                      3 => 'CR',
+                      _ => strings.text('core-specified'),
+                    }).toString(),
+                  },
+                )
+              : null;
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                24 + MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          state.note == null
+                              ? strings.text('Note')
+                              : '${state.note!.notebookName} / ${state.note!.path}',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: strings.text('Close'),
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: tokens.muted,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: tokens.border,
+                        width: tokens.borderWidth,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            ExcludeSemantics(
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: statusColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _durabilityText(context, state, editor, saved),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (!state.restartRequired) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            state.writing
+                                ? strings.text(
+                                    'Saving revision {value}; newer input remains editable.',
+                                    {
+                                      'value': (state.inFlightRevision ??
+                                              strings.text('captured'))
+                                          .toString(),
+                                    },
+                                  )
+                                : strings.text(
+                                    'Foreground autosave is enabled. Only acknowledged durable prefixes survive supported process restart.',
+                                  ),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: tokens.mutedForeground,
+                            ),
+                          ),
+                        ],
+                        if (lineEndingText != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            lineEndingText,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: tokens.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (!state.restartRequired) ...[
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.search_outlined),
+                      title: Text(strings.text('Find in note')),
+                      enabled: state.editor != null,
+                      onTap: state.editor == null
+                          ? null
+                          : () {
+                              Navigator.pop(sheetContext);
+                              _openFind();
+                            },
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.attach_file_outlined),
+                      title: Text(strings.text('Attachments and images')),
+                      enabled: state.note != null && !state.busy && !state.syncBusy,
+                      onTap: state.note != null && !state.busy && !state.syncBusy
+                          ? () {
+                              Navigator.pop(sheetContext);
+                              unawaited(_showResources());
+                            }
+                          : null,
+                    ),
+                    if (_preview != null)
+                      ValueListenableBuilder<PreviewSessionState>(
+                        valueListenable: _preview!,
+                        builder: (context, previewState, _) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.refresh),
+                          title: Text(strings.text('Refresh preview')),
+                          enabled: !previewState.busy,
+                          onTap: previewState.busy
+                              ? null
+                              : () {
+                                  Navigator.pop(sheetContext);
+                                  unawaited(_refreshPreview());
+                                },
+                        ),
+                      ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.restore_outlined),
+                      title: Text(strings.text('Reopen')),
+                      enabled: !state.transitioning && state.editor != null,
+                      onTap: !state.transitioning && state.editor != null
+                          ? () {
+                              Navigator.pop(sheetContext);
+                              unawaited(_requestBarrier(reopen: true));
+                            }
+                          : null,
+                    ),
+                    ValueListenableBuilder<NotebookSyncState>(
+                      valueListenable: widget.workspace.synchronization,
+                      builder: (context, sync, _) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.cloud_outlined),
+                        title: Text(strings.text('WebDAV synchronization')),
+                        subtitle: Text(notebookSyncStatus(context, sync)),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          unawaited(
+                            showNotebookSyncPanel(
+                              context,
+                              widget.workspace.synchronization,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.settings_outlined),
+                    title: Text(strings.text('Settings and legal')),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      final notices = _notebook.nativeNotices;
+                      unawaited(
+                        showVNoteSettingsSheet(
+                          context,
+                          appearance: widget.appearance,
+                          onAppearanceChanged: widget.onAppearanceChanged,
+                          nativeNotices: notices.isNotEmpty
+                              ? notices
+                              : CoreNotebook.readNativeNotices(),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -686,270 +953,163 @@ class _NotebookEditorState extends State<NotebookEditor> {
         : state.syncError ?? state.durabilityError ?? state.error ?? editor?.error;
       final saved = editor != null && !state.dirty && !state.recoveryRequired &&
           state.durabilityError == null && state.error == null && editor.locallySaved;
+      final strings = AppStrings.of(context);
+      final tokens = VNoteSemanticColors.of(context);
+      final durabilityColor = editor == null
+          ? tokens.mutedForeground
+          : error != null
+          ? tokens.destructive
+          : saved
+          ? tokens.success
+          : state.writing
+          ? tokens.accent
+          : tokens.warning;
+      final noteTitle = state.note == null
+          ? strings.text('Note')
+          : state.note!.path.split('/').last;
       return PopScope<Object?>(
         canPop: false,
-        onPopInvokedWithResult: (didPop, result) { if (!didPop && !state.restartRequired) { if (_showFind) { _closeFind(); } else { unawaited(_showPreview ? _closePreview() : _requestExit()); } } },
-        child: Scaffold(
-          resizeToAvoidBottomInset: true,
-          appBar: AppBar(
-            title: Text(state.note == null ? AppStrings.of(context).text('Note') : '${state.note!.notebookName} / ${state.note!.path}'),
-            actions: [
-              IconButton(
-                tooltip: AppStrings.of(context).text('Attachments and images'),
-                onPressed: state.note != null && !state.busy && !state.syncBusy
-                    ? _showResources
-                    : null,
-                icon: const Icon(Icons.attach_file_outlined),
-              ),
-              const SizedBox(width: 8),
-              PopupMenuButton<String>(
-                tooltip: AppStrings.of(context).text('More options'),
-                icon: const Icon(Icons.more_vert),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'find':
-                      if (!state.restartRequired && state.editor != null) {
-                        _openFind();
-                      }
-                    case 'sync':
-                      if (!state.restartRequired) {
-                        unawaited(showNotebookSyncPanel(context, widget.workspace.synchronization));
-                      }
-                    case 'settings':
-                      final notices = _notebook.nativeNotices;
-                      unawaited(
-                        showVNoteSettingsSheet(
-                          context,
-                          appearance: widget.appearance,
-                          onAppearanceChanged: widget.onAppearanceChanged,
-                          nativeNotices: notices.isNotEmpty
-                              ? notices
-                              : CoreNotebook.readNativeNotices(),
-                        ),
-                      );
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem<String>(
-                    value: 'find',
-                    enabled: !state.restartRequired && state.editor != null,
-                    child: Text(AppStrings.of(context).text('Find in note')),
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && !state.restartRequired) {
+            if (_showFind) {
+              _closeFind();
+            } else {
+              unawaited(_showPreview ? _closePreview() : _requestExit());
+            }
+          }
+        },
+        child: LayoutBuilder(
+          builder: (context, outerConstraints) {
+            final horizontalSafe = MediaQuery.paddingOf(context).horizontal;
+            final wideEditor =
+                (outerConstraints.maxWidth - horizontalSafe) >=
+                workspaceWideBreakpoint;
+            return Scaffold(
+              appBar: AppBar(
+                leading: state.restartRequired
+                    ? null
+                    : IconButton(
+                        tooltip: strings.text('Return to notebook'),
+                        onPressed: state.transitioning ? null : _requestExit,
+                        icon: const Icon(Icons.arrow_back),
+                      ),
+                title: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _showNoteActionsSheet,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                    child: Semantics(
+                      liveRegion: true,
+                      label: '$noteTitle, ${_durabilityText(context, state, editor, saved)}',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              noteTitle,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ExcludeSemantics(
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: durabilityColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  PopupMenuItem<String>(
-                    value: 'sync',
-                    enabled: !state.restartRequired,
-                    child: Text(AppStrings.of(context).text('WebDAV synchronization')),
+                ),
+                actions: [
+                  if (!wideEditor && (markdown || _preview != null)) ...[
+                    IconButton(
+                      tooltip: _preview != null
+                          ? strings.text('Source')
+                          : strings.text('Preview'),
+                      onPressed: _preview != null
+                          ? _closePreview
+                          : enabled && markdown
+                          ? () => _setPaneMode(EditorPaneMode.preview)
+                          : null,
+                      icon: Icon(
+                        _preview != null
+                            ? Icons.edit_outlined
+                            : Icons.visibility_outlined,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  IconButton(
+                    tooltip: strings.text('More options'),
+                    onPressed: _showNoteActionsSheet,
+                    icon: const Icon(Icons.more_vert),
                   ),
-                  PopupMenuItem<String>(
-                    value: 'settings',
-                    child: Text(AppStrings.of(context).text('Settings and legal')),
-                  ),
+                  const SizedBox(width: 4),
                 ],
               ),
-              if (!state.restartRequired) ...[
-                const SizedBox(width: 8),
-                IconButton(
-                  tooltip: AppStrings.of(context).text('Return to notebook'),
-                  onPressed: state.transitioning ? null : _requestExit,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ],
-          ),
-          body: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final strings = AppStrings.of(context);
-                final tokens = VNoteSemanticColors.of(context);
-                final wideEditor = constraints.maxWidth >= workspaceWideBreakpoint;
-                final sourceVisible =
-                    _paneMode == EditorPaneMode.edit ||
-                    (_paneMode == EditorPaneMode.split && wideEditor);
-                _sourceVisible = sourceVisible;
-                final formatEnabled = enabled && markdown && sourceVisible;
-                final undoRedoEnabled = enabled && sourceVisible;
-                final findResult = _showFind ? _syncFindMatches(state.editor) : NoteFindResult.empty;
-                final durabilityColor = editor == null
-                    ? tokens.mutedForeground
-                    : error != null
-                    ? tokens.destructive
-                    : saved
-                    ? tokens.success
-                    : state.writing
-                    ? tokens.accent
-                    : tokens.warning;
-                final showAccessoryBar = constraints.maxHeight >= 112;
-                final maxHeaderHeight =
-                    ((constraints.maxHeight - (showAccessoryBar ? 60.0 : 0.0)) *
-                            0.4)
-                        .clamp(0.0, double.infinity);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: maxHeaderHeight),
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (state.busy) const LinearProgressIndicator(),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Semantics(
-                                  liveRegion: true,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: tokens.muted,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: tokens.border,
-                                        width: tokens.borderWidth,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        ExcludeSemantics(
-                                          child: Container(
-                                            width: 8,
-                                            height: 8,
-                                            decoration: BoxDecoration(
-                                              color: durabilityColor,
-                                              shape: BoxShape.circle,
-                                            ),
+              body: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final paneWide = wideEditor;
+                    final sourceVisible =
+                        _paneMode == EditorPaneMode.edit ||
+                        (_paneMode == EditorPaneMode.split && paneWide);
+                    _sourceVisible = sourceVisible;
+                    final formatEnabled = enabled && markdown && sourceVisible;
+                    final undoRedoEnabled = enabled && sourceVisible;
+                    final findResult = _showFind ? _syncFindMatches(state.editor) : NoteFindResult.empty;
+                    final showAccessoryBar = constraints.maxHeight >= 112;
+                    final hasTopOverlay =
+                        _showFind ||
+                        error != null ||
+                        (paneWide && (markdown || _preview != null));
+                    final maxHeaderHeight =
+                        ((constraints.maxHeight - (showAccessoryBar ? 60.0 : 0.0)) *
+                                0.4)
+                            .clamp(0.0, double.infinity);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (state.busy) const LinearProgressIndicator(),
+                        if (hasTopOverlay)
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: maxHeaderHeight),
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (paneWide && (markdown || _preview != null))
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: SegmentedButton<EditorPaneMode>(
+                                        showSelectedIcon: true,
+                                        segments: [
+                                          ButtonSegment(
+                                            value: EditorPaneMode.edit,
+                                            label: Text(strings.text('Edit')),
                                           ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            editor == null
-                                                ? strings.text(
-                                                    'Opening selected note…',
-                                                  )
-                                                : strings.text(
-                                                    '{value} · Received {receivedRevision} · Draft {draftRevision} · Saved {value4}',
-                                                    {
-                                                      'value': (saved
-                                                              ? strings.text(
-                                                                  'Saved locally',
-                                                                )
-                                                              : strings.text(
-                                                                  'Unwritten changes',
-                                                                ))
-                                                          .toString(),
-                                                      'receivedRevision':
-                                                          state.receivedRevision
-                                                              .toString(),
-                                                      'draftRevision':
-                                                          state.draftRevision
-                                                              .toString(),
-                                                      'value4':
-                                                          (state.onDiskRevision ??
-                                                                  strings.text(
-                                                                    'none',
-                                                                  ))
-                                                              .toString(),
-                                                    },
-                                                  ),
-                                            style: Theme.of(
-                                              context,
-                                            ).textTheme.bodySmall,
+                                          ButtonSegment(
+                                            value: EditorPaneMode.split,
+                                            label: Text(strings.text('Split')),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                ValueListenableBuilder<NotebookSyncState>(
-                                  valueListenable:
-                                      widget.workspace.synchronization,
-                                  builder: (context, sync, _) =>
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          backgroundColor: tokens.muted,
-                                          shape: const StadiumBorder(),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 8,
+                                          ButtonSegment(
+                                            value: EditorPaneMode.preview,
+                                            label: Text(strings.text('Preview')),
                                           ),
-                                        ),
-                                        onPressed: state.restartRequired
-                                            ? null
-                                            : () => showNotebookSyncPanel(
-                                                context,
-                                                widget
-                                                    .workspace
-                                                    .synchronization,
-                                              ),
-                                        icon: const Icon(
-                                          Icons.cloud_outlined,
-                                          size: 18,
-                                        ),
-                                        label: Text(
-                                          notebookSyncStatus(context, sync),
-                                        ),
-                                      ),
-                                ),
-                                if (markdown || _preview != null)
-                                  if (wideEditor)
-                                    SegmentedButton<EditorPaneMode>(
-                                      showSelectedIcon: false,
-                                      segments: [
-                                        ButtonSegment(
-                                          value: EditorPaneMode.edit,
-                                          label: Text(strings.text('Edit')),
-                                        ),
-                                        ButtonSegment(
-                                          value: EditorPaneMode.split,
-                                          label: Text(strings.text('Split')),
-                                        ),
-                                        ButtonSegment(
-                                          value: EditorPaneMode.preview,
-                                          label: Text(strings.text('Preview')),
-                                        ),
-                                      ],
-                                      selected: {_paneMode},
-                                      onSelectionChanged: enabled || _preview != null
-                                          ? (selection) => _setPaneMode(selection.first)
-                                          : null,
-                                    )
-                                  else
-                                    OutlinedButton.icon(
-                                      onPressed: _preview != null
-                                          ? _closePreview
-                                          : enabled && markdown
-                                          ? () => _setPaneMode(EditorPaneMode.preview)
-                                          : null,
-                                      icon: Icon(
-                                        _preview != null
-                                            ? Icons.code
-                                            : Icons.visibility_outlined,
-                                      ),
-                                      label: Text(
-                                        _preview != null
-                                            ? strings.text('Source')
-                                            : strings.text('Preview'),
+                                        ],
+                                        selected: {_paneMode},
+                                        onSelectionChanged: enabled || _preview != null
+                                            ? (selection) => _setPaneMode(selection.first)
+                                            : null,
                                       ),
                                     ),
-                                if (!state.restartRequired)
-                                  TextButton(
-                                    onPressed:
-                                        !state.transitioning &&
-                                            state.editor != null
-                                        ? () => _requestBarrier(reopen: true)
-                                        : null,
-                                    child: Text(strings.text('Reopen')),
-                                  ),
-                              ],
-                            ),
                             if (_showFind) ...[
                               const SizedBox(height: 8),
                               Container(
@@ -1050,42 +1210,6 @@ class _NotebookEditorState extends State<NotebookEditor> {
                                 ),
                               ),
                             ],
-                            if (!state.restartRequired) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                state.writing
-                                    ? strings.text(
-                                        'Saving revision {value}; newer input remains editable.',
-                                        {
-                                          'value': (state.inFlightRevision ??
-                                                  strings.text('captured'))
-                                              .toString(),
-                                        },
-                                      )
-                                    : strings.text(
-                                        'Foreground autosave is enabled. Only acknowledged durable prefixes survive supported process restart.',
-                                      ),
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: tokens.mutedForeground),
-                              ),
-                            ],
-                            if (state.note != null &&
-                                state.note!.lineEnding != 0)
-                              Text(
-                                strings.text(
-                                  'Edited writes use {value} line endings; opening preserves exact source.',
-                                  {
-                                    'value': (switch (state.note!.lineEnding) {
-                                      1 => 'LF',
-                                      2 => 'CRLF',
-                                      3 => 'CR',
-                                      _ => strings.text('core-specified'),
-                                    }).toString(),
-                                  },
-                                ),
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: tokens.mutedForeground),
-                              ),
                             if (error != null) ...[
                               const SizedBox(height: 8),
                               Container(
@@ -1221,13 +1345,7 @@ class _NotebookEditorState extends State<NotebookEditor> {
                                     ),
                               preview: _preview == null
                                   ? const SizedBox.shrink()
-                                  : NotebookPreview(
-                                      session: _preview!,
-                                      onSource: () =>
-                                          unawaited(_closePreview()),
-                                      onRefresh: () =>
-                                          unawaited(_refreshPreview()),
-                                    ),
+                                  : NotebookPreview(session: _preview!),
                             ),
                           ),
                           if (_preview != null &&
@@ -1440,6 +1558,8 @@ class _NotebookEditorState extends State<NotebookEditor> {
               },
             ),
           ),
+        );
+          },
         ),
       );
     },

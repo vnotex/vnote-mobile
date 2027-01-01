@@ -1868,5 +1868,15 @@
   "m_ux_previous_match": "上一个匹配项",
   "m_ux_next_match": "下一个匹配项",
   "m_ux_edit": "编辑",
-  "m_ux_split": "分屏"
+  "m_ux_split": "分屏",
+  "m_ux_warm_paper": "暖纸色",
+  "m_ux_warm_paper_desc": "柔和的纸张色调浅色界面，适合静心浏览。",
+  "m_ux_add_notebook": "添加笔记本",
+  "m_ux_create_local_desc": "创建本地托管笔记本。",
+  "m_ux_connect_webdav_desc": "克隆现有的 WebDAV 笔记本。",
+  "m_ux_import_notebook_desc": "导入笔记本备份 ZIP 或文件夹。",
+  "m_ux_files": "文件",
+  "m_ux_search": "搜索",
+  "m_ux_sync": "同步",
+  "m_ux_inbox": "收件箱"
 }

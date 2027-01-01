@@ -204,23 +204,15 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
             leading: IconButton(
               tooltip: AppStrings.of(context).text('Notebooks'),
               onPressed: !state.busy && !state.closed ? widget.onShowNotebooks : null,
-              icon: const Icon(Icons.library_books_outlined),
+              icon: const Icon(Icons.arrow_back),
             ),
             actions: [
               IconButton(
-                tooltip: AppStrings.of(context).text('Search notebook'),
+                tooltip: AppStrings.of(context).text('New folder'),
                 onPressed: state.canMutate && !_showSearch
-                    ? () => setState(() => _showSearch = true)
+                    ? () => _create(folder: true)
                     : null,
-                icon: const Icon(Icons.search_outlined),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: AppStrings.of(context).text('WebDAV synchronization'),
-                onPressed: state.closed
-                    ? null
-                    : () => showNotebookSyncPanel(context, _workspace.synchronization),
-                icon: const Icon(Icons.sync),
+                icon: const Icon(Icons.create_new_folder_outlined),
               ),
               const SizedBox(width: 8),
               PopupMenuButton<String>(
@@ -232,6 +224,20 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
                       if (state.canMutate && directory != null) {
                         unawaited(_renameNotebook(directory));
                       }
+                    case 'import_file':
+                      if (state.canMutate && !widget.transferReserved) {
+                        unawaited(_importFiles(DocumentImportKind.file));
+                      }
+                    case 'import_zip':
+                      if (state.canMutate && !widget.transferReserved) {
+                        unawaited(_importFiles(DocumentImportKind.zip));
+                      }
+                    case 'import_folder':
+                      if (state.canMutate && !widget.transferReserved) {
+                        unawaited(_importFiles(DocumentImportKind.folder));
+                      }
+                    case 'refresh':
+                      if (state.canBrowse) unawaited(_workspace.refresh());
                     case 'settings':
                       final notices = _workspace.nativeNotices;
                       unawaited(
@@ -253,12 +259,112 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
                     child: Text(AppStrings.of(context).text('Rename notebook')),
                   ),
                   PopupMenuItem<String>(
+                    value: 'import_file',
+                    enabled: state.canMutate && !widget.transferReserved,
+                    child: Text(AppStrings.of(context).text('Import file')),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'import_zip',
+                    enabled: state.canMutate && !widget.transferReserved,
+                    child: Text(AppStrings.of(context).text('Import files ZIP')),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'import_folder',
+                    enabled: state.canMutate && !widget.transferReserved,
+                    child: Text(AppStrings.of(context).text('Import files folder')),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'refresh',
+                    enabled: state.canBrowse,
+                    child: Text(AppStrings.of(context).text('Refresh')),
+                  ),
+                  PopupMenuItem<String>(
                     value: 'settings',
                     child: Text(AppStrings.of(context).text('Settings and legal')),
                   ),
                 ],
               ),
+              const SizedBox(width: 4),
             ],
+          ),
+          floatingActionButton: !_showSearch && state.canMutate
+              ? FloatingActionButton(
+                  tooltip: AppStrings.of(context).text('New note'),
+                  onPressed: () => _create(folder: false),
+                  child: const Icon(Icons.edit_outlined),
+                )
+              : null,
+          bottomNavigationBar: ValueListenableBuilder<NotebookSyncState>(
+            valueListenable: _workspace.synchronization,
+            builder: (context, sync, _) {
+              final strings = AppStrings.of(context);
+              final tokens = VNoteSemanticColors.of(context);
+              final conflictCount = sync.facts?.conflicts.length ?? 0;
+              final syncAttention = sync.recoveryRequired ||
+                  conflictCount > 0 ||
+                  sync.error != null;
+              final syncTooltip = sync.recoveryRequired
+                  ? strings.text('Sync needs recovery')
+                  : conflictCount > 0
+                  ? strings.text('Conflicts ({length})', {
+                      'length': conflictCount.toString(),
+                    })
+                  : sync.error != null
+                  ? '${strings.text('WebDAV synchronization')}: ${strings.message(sync.error)}'
+                  : notebookSyncStatus(context, sync);
+              return NavigationBar(
+                selectedIndex: _showSearch ? 1 : 0,
+                onDestinationSelected: (index) {
+                  switch (index) {
+                    case 0:
+                      if (_showSearch) _closeSearch();
+                    case 1:
+                      if (state.canMutate && !_showSearch) {
+                        setState(() => _showSearch = true);
+                      }
+                    case 2:
+                      if (!state.closed) {
+                        unawaited(
+                          showNotebookSyncPanel(context, _workspace.synchronization),
+                        );
+                      }
+                    case 3:
+                      if (!state.closed) widget.onShowInbox();
+                  }
+                },
+                destinations: [
+                  NavigationDestination(
+                    icon: const Icon(Icons.folder_outlined),
+                    selectedIcon: const Icon(Icons.folder),
+                    label: strings.text('Files'),
+                    tooltip: strings.text('Files'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.search_outlined),
+                    selectedIcon: const Icon(Icons.search),
+                    label: strings.text('Search'),
+                    tooltip: strings.text('Search notebook'),
+                  ),
+                  NavigationDestination(
+                    icon: Semantics(
+                      label: syncAttention ? syncTooltip : null,
+                      child: Badge(
+                        isLabelVisible: syncAttention,
+                        backgroundColor: tokens.warning,
+                        child: const Icon(Icons.cloud_outlined),
+                      ),
+                    ),
+                    label: strings.text('Sync'),
+                    tooltip: syncTooltip,
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.move_to_inbox_outlined),
+                    label: strings.text('Inbox'),
+                    tooltip: strings.text('Incoming shares'),
+                  ),
+                ],
+              );
+            },
           ),
           body: SafeArea(
             child: LayoutBuilder(
@@ -314,194 +420,42 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
                               ),
                             ),
                           ),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: constraints.maxHeight * 0.35,
-                          ),
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: ValueListenableBuilder<NotebookSyncState>(
-                                valueListenable: _workspace.synchronization,
-                                builder: (context, sync, _) => OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    backgroundColor: tokens.muted,
-                                    shape: const StadiumBorder(),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
-                                    ),
-                                  ),
-                                  onPressed: state.closed
-                                      ? null
-                                      : () => showNotebookSyncPanel(
-                                          context,
-                                          _workspace.synchronization,
-                                        ),
-                                  icon: Icon(
-                                    Icons.cloud_outlined,
-                                    size: 18,
-                                    color: tokens.accent,
-                                  ),
-                                  label: Text(notebookSyncStatus(context, sync)),
-                                ),
-                              ),
+                        if (!_showSearch && directory != null && directory.path != '.')
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: (constraints.maxHeight * 0.2).clamp(56.0, 96.0),
                             ),
-                            if (!_showSearch) ...[
-                              const SizedBox(height: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.card,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: tokens.border,
-                                    width: tokens.borderWidth,
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    TextButton(
-                                      onPressed: state.canBrowse
-                                          ? () => _workspace.navigate(null)
-                                          : null,
-                                      child: Text(strings.text('Root')),
-                                    ),
-                                    IconButton(
-                                      tooltip: strings.text('Up one folder'),
-                                      onPressed:
-                                          state.canBrowse &&
-                                              directory?.parentId != null
-                                          ? () => _workspace.navigate(
-                                              directory!.parentId,
-                                            )
-                                          : null,
-                                      icon: const Icon(Icons.arrow_upward),
-                                    ),
-                                    Expanded(
-                                      child: SelectableText(
-                                        directory == null
-                                            ? strings.text('Managed notebook')
-                                            : directory.path == '.'
-                                            ? '/'
-                                            : directory.path,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodyMedium
-                                            ?.copyWith(
-                                              color: tokens.mutedForeground,
-                                            ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: strings.text('Refresh'),
-                                      onPressed: state.canBrowse
-                                          ? _workspace.refresh
-                                          : null,
-                                      icon: const Icon(Icons.refresh),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  FilledButton.icon(
-                                    onPressed: state.canMutate
-                                        ? () => _create(folder: false)
+                                  TextButton(
+                                    onPressed: state.canBrowse
+                                        ? () => _workspace.navigate(null)
                                         : null,
-                                    icon: const Icon(Icons.note_add_outlined),
-                                    label: Text(strings.text('New note')),
+                                    child: Text(strings.text('Root')),
                                   ),
-                                  OutlinedButton.icon(
-                                    onPressed: state.canMutate
-                                        ? () => _create(folder: true)
+                                  IconButton(
+                                    tooltip: strings.text('Up one folder'),
+                                    onPressed:
+                                        state.canBrowse && directory.parentId != null
+                                        ? () => _workspace.navigate(directory.parentId)
                                         : null,
-                                    icon: const Icon(
-                                      Icons.create_new_folder_outlined,
-                                    ),
-                                    label: Text(strings.text('New folder')),
+                                    icon: const Icon(Icons.arrow_upward),
                                   ),
-                                  PopupMenuButton<DocumentImportKind>(
-                                    tooltip: strings.text(
-                                      'Import files into this folder',
-                                    ),
-                                    enabled:
-                                        state.canMutate &&
-                                        !widget.transferReserved,
-                                    onSelected: _importFiles,
-                                    itemBuilder: (_) => [
-                                      PopupMenuItem(
-                                        value: DocumentImportKind.file,
-                                        child: Text(
-                                          strings.text('Import file'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: DocumentImportKind.zip,
-                                        child: Text(
-                                          strings.text('Import files ZIP'),
-                                        ),
-                                      ),
-                                      PopupMenuItem(
-                                        value: DocumentImportKind.folder,
-                                        child: Text(
-                                          strings.text('Import files folder'),
-                                        ),
-                                      ),
-                                    ],
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        minHeight: 48,
-                                        minWidth: 48,
-                                      ),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 12,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          border: Border.all(
-                                            color: tokens.controlBorder,
-                                            width: tokens.borderWidth,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          strings.text('Import files'),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: state.closed
-                                        ? null
-                                        : widget.onShowInbox,
-                                    icon: const Icon(
-                                      Icons.move_to_inbox_outlined,
-                                    ),
-                                    label: Text(
-                                      strings.text('Incoming shares'),
-                                    ),
+                                  SelectableText(
+                                    directory.path,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(color: tokens.mutedForeground),
                                   ),
                                 ],
                               ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
+                            ),
+                          ),
                     Expanded(
                       child: _showSearch
                           ? _SearchPanel(
@@ -547,14 +501,17 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
                             )
                           : ListView.separated(
                               padding: const EdgeInsets.fromLTRB(
-                                16,
+                                0,
                                 4,
-                                16,
-                                24,
+                                0,
+                                88,
                               ),
                               itemCount: directory.entries.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 8),
+                              separatorBuilder: (_, _) => Divider(
+                                height: 1,
+                                indent: 56,
+                                color: tokens.border,
+                              ),
                               itemBuilder: (context, index) {
                                 final entry = directory.entries[index];
                                 final markers = <String>[
@@ -578,90 +535,69 @@ class _NotebookBrowserState extends State<NotebookBrowser> {
                                     : entry.isFolder
                                     ? Icons.folder_outlined
                                     : Icons.description_outlined;
-                                return Card(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    side: BorderSide(
-                                      color: !entry.exists
-                                          ? tokens.destructive
-                                          : tokens.border,
-                                      width: tokens.borderWidth,
-                                    ),
+                                return ListTile(
+                                  key: ValueKey(entry.id),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 2,
                                   ),
-                                  child: ListTile(
-                                    key: ValueKey(entry.id),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 4,
-                                    ),
-                                    leading: Container(
-                                      width: 40,
-                                      height: 40,
-                                      decoration: BoxDecoration(
-                                        color: iconColor.withValues(
-                                          alpha: 0.12,
+                                  leading: Icon(iconData, color: iconColor),
+                                  title: Text(entry.name),
+                                  subtitle: markers.isEmpty
+                                      ? null
+                                      : Text(
+                                          markers.join(' · '),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: !entry.exists
+                                                    ? tokens.destructive
+                                                    : entry.encrypted
+                                                    ? tokens.warning
+                                                    : tokens.mutedForeground,
+                                              ),
                                         ),
-                                        borderRadius: BorderRadius.circular(8),
+                                  onTap: !state.canMutate
+                                      ? null
+                                      : () {
+                                          if (entry.isFolder) {
+                                            unawaited(
+                                              _workspace.navigate(entry.id),
+                                            );
+                                          } else {
+                                            unawaited(
+                                              _workspace.openNote(entry),
+                                            );
+                                          }
+                                        },
+                                  trailing: PopupMenuButton<String>(
+                                    tooltip: strings.text(
+                                      'Actions for {name}',
+                                      {'name': entry.name},
+                                    ),
+                                    enabled: state.canMutate,
+                                    onSelected: (action) =>
+                                        _action(entry, action),
+                                    itemBuilder: (context) => [
+                                      if (!entry.isFolder)
+                                        PopupMenuItem(
+                                          value: 'tags',
+                                          child: Text(strings.text('Tags')),
+                                        ),
+                                      PopupMenuItem(
+                                        value: 'rename',
+                                        child: Text(strings.text('Rename')),
                                       ),
-                                      child: Icon(iconData, color: iconColor),
-                                    ),
-                                    title: Text(entry.name),
-                                    subtitle: markers.isEmpty
-                                        ? null
-                                        : Text(
-                                            markers.join(' · '),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                  color: !entry.exists
-                                                      ? tokens.destructive
-                                                      : entry.encrypted
-                                                      ? tokens.warning
-                                                      : tokens.mutedForeground,
-                                                ),
-                                          ),
-                                    onTap: !state.canMutate
-                                        ? null
-                                        : () {
-                                            if (entry.isFolder) {
-                                              unawaited(
-                                                _workspace.navigate(entry.id),
-                                              );
-                                            } else {
-                                              unawaited(
-                                                _workspace.openNote(entry),
-                                              );
-                                            }
-                                          },
-                                    trailing: PopupMenuButton<String>(
-                                      tooltip: strings.text(
-                                        'Actions for {name}',
-                                        {'name': entry.name},
+                                      PopupMenuItem(
+                                        value: 'move',
+                                        child: Text(strings.text('Move')),
                                       ),
-                                      enabled: state.canMutate,
-                                      onSelected: (action) =>
-                                          _action(entry, action),
-                                      itemBuilder: (context) => [
-                                        if (!entry.isFolder)
-                                          PopupMenuItem(
-                                            value: 'tags',
-                                            child: Text(strings.text('Tags')),
-                                          ),
-                                        PopupMenuItem(
-                                          value: 'rename',
-                                          child: Text(strings.text('Rename')),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'move',
-                                          child: Text(strings.text('Move')),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text(strings.text('Delete')),
-                                        ),
-                                      ],
-                                    ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Text(strings.text('Delete')),
+                                      ),
+                                    ],
                                   ),
                                 );
                               },
